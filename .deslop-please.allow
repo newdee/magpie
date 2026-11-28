@@ -1,0 +1,10 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+#
+# core/src/ holds one flat module per feature (47). Grouping them into
+# directories renames dozens of paths for little gain; revisit when a group
+# of modules starts sharing private helpers.
+wide-directory core/src/
+# files.rs is 1552 lines of code plus 535 lines of tests; moving the tests
+# out would only hide the count. Split it when its code needs it.
+long-file core/src/files.rs
