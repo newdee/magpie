@@ -396,7 +396,8 @@ function hitKey(r: Hit): string {
 }
 
 /// What `ocr_clipboard` answers when it cannot read text; the backend speaks
-/// English and these are translated when shown (keep in step with lib.rs).
+/// English and these are translated when shown (keep in step with
+/// src-tauri/src/commands/clipboard.rs).
 const OCR_MESSAGES = [
   "Turn on Image text (OCR) in settings to read text from images",
   "The OCR model is still getting ready",
@@ -548,7 +549,7 @@ interface FileOrigin {
   page: string | null;
 }
 
-/// One row of "Add common places" (common_places in lib.rs).
+/// One row of "Add common places" (common_places in commands/local.rs).
 interface CommonPlace {
   kind: string;
   path: string;

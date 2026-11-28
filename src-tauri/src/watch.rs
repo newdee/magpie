@@ -1,5 +1,5 @@
 //! File changes without waiting for the next full walk. The watcher (notify,
-//! wired up in lib.rs) pushes paths here; a ticker takes them once the disk
+//! wired up in commands/local.rs) pushes paths here; a ticker takes them once the disk
 //! has been quiet for a moment and hands them to a scoped re-index
 //! (`files::index_changed`). A burst too big to handle path by path, or an
 //! overflow the OS reports, turns into one full walk instead. The periodic

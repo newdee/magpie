@@ -1,4 +1,5 @@
-//! Thin Tauri shell over magpie-core: window/tray/shortcut plumbing + commands.
+//! Thin Tauri shell over magpie-core: app state, window and tray plumbing,
+//! and `run()`. The commands the frontend invokes live in `commands`.
 
 // get_status builds one json! literal with every setting and counter the
 // settings page shows; past ~40 keys the macro's token muncher needs more
