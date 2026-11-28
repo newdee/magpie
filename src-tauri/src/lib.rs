@@ -202,76 +202,56 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{player_seek_args, text_window};
-
-    #[test]
-    fn a_text_preview_window() {
-        // short text, no query: all of it
-        assert_eq!(text_window("hello\nworld", None, false), ("hello\nworld", false, false));
-        assert_eq!(text_window("hello\nworld", Some("  "), true), ("hello\nworld", false, false));
-        assert_eq!(text_window("", Some("x"), true), ("", false, false));
-        assert_eq!(text_window("", None, false), ("", false, false));
-        // a query that is not there: from the top
-        assert_eq!(text_window("a\nb", Some("zzz"), true), ("a\nb", false, false));
-        // long text: 400 bytes above the match, 2400 bytes in all
-        let text = format!("{}needle{}", "a".repeat(1000), "b".repeat(5000));
-        let (w, head, tail) = text_window(&text, Some("NEEDLE"), false);
-        assert_eq!((w.len(), head, tail), (2400, true, true));
-        assert!(w.starts_with(&"a".repeat(400)) && w[400..].starts_with("needle"), "{}", &w[..410]);
-        // a match near the top keeps the start
-        let (w, head, _) = text_window(&text, Some("aaa"), false);
-        assert_eq!((w.len(), head), (2400, false));
-        // multi-byte text never splits a char
-        let cjk = "汉".repeat(2000);
-        let (w, _, tail) = text_window(&cjk, None, false);
-        assert!(tail && w.len() <= 2402 && w.chars().all(|c| c == '汉'));
+/// Tray labels for a UI language ("zh" or anything else = English).
+fn tray_labels(lang: &str) -> [&'static str; 4] {
+    if lang == "zh" {
+        ["显示", "立即同步", "设置…", "退出"]
+    } else {
+        ["Show", "Sync now", "Settings…", "Quit"]
     }
+}
 
-    #[test]
-    fn a_list_window_shows_whole_lines() {
-        let names: Vec<String> = (0..300).map(|i| format!("folder/file-{i:03}.txt")).collect();
-        let list = names.join("\n");
-        let (w, head, tail) = text_window(&list, Some("file-150"), true);
-        assert!(head && tail);
-        let shown: Vec<&str> = w.lines().collect();
-        assert!(shown.iter().all(|l| names.iter().any(|n| n == l)), "only whole names: {w}");
-        assert!(shown.contains(&"folder/file-150.txt"));
-        assert_eq!(&list[list.find(w).unwrap()..][..w.len()], w);
-        // no query: from the first name
-        let (w, head, tail) = text_window(&list, None, true);
-        assert!(!head && tail && w.starts_with("folder/file-000.txt\n") && !w.ends_with('\n'));
-        // a matched name longer than the window stays whole
-        let long = format!("{}\nx{}needle{}\nlast", "a\n".repeat(300), "y".repeat(500), "z".repeat(3000));
-        let (w, _, tail) = text_window(&long, Some("needle"), true);
-        assert!(w.ends_with('z') && tail, "{}", &w[w.len() - 5..]);
-        // lowercasing that changes byte lengths does not split a char
-        let odd = format!("{}\n{}needle\nrest", "İ".repeat(700), "İ".repeat(700));
-        let _ = text_window(&odd, Some("needle"), true);
-        let _ = text_window(&odd, Some("needle"), false);
+/// `update_version`: non-empty adds a "new version available" item on top.
+fn build_tray_menu(
+    app: &AppHandle,
+    lang: &str,
+    update_version: &str,
+) -> tauri::Result<Menu<tauri::Wry>> {
+    let l = tray_labels(lang);
+    let show = MenuItem::with_id(app, "show", l[0], true, None::<&str>)?;
+    let sync_item = MenuItem::with_id(app, "sync", l[1], true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", l[2], true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", l[3], true, None::<&str>)?;
+    // pause / resume semantic search (#8), only while it is switched on
+    let state = app.state::<AppState>();
+    let pause = if semantic_choice(&state) == magpie_core::semantic::Choice::On {
+        let paused = state.models_paused.load(Ordering::SeqCst);
+        let (id, label) = match (paused, lang == "zh") {
+            (false, true) => ("pause", "暂停语义搜索（释放内存）"),
+            (false, false) => ("pause", "Pause semantic search (free memory)"),
+            (true, true) => ("resume", "恢复语义搜索"),
+            (true, false) => ("resume", "Resume semantic search"),
+        };
+        Some(MenuItem::with_id(app, id, label, true, None::<&str>)?)
+    } else {
+        None
+    };
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&show, &sync_item, &settings_item];
+    if let Some(p) = &pause {
+        items.push(p);
     }
-
-    #[test]
-    fn seek_args_per_player() {
-        let p = "C:\\v\\a.mp4";
-        assert_eq!(
-            player_seek_args("vlc", p, 204_500).unwrap(),
-            vec!["--start-time=204.5".to_string(), p.to_string()]
-        );
-        assert_eq!(
-            player_seek_args("mpv", p, 5_000).unwrap()[0],
-            "--start=5.0"
-        );
-        assert_eq!(
-            player_seek_args("PotPlayerMini64", p, 3_725_000).unwrap()[1],
-            "/seek=1:02:05"
-        );
-        assert_eq!(
-            player_seek_args("mpc-hc64", p, 1500).unwrap()[2],
-            "1500"
-        );
-        assert!(player_seek_args("wmplayer", p, 0).is_none(), "no seek interface");
+    items.push(&quit);
+    if update_version.is_empty() {
+        Menu::with_items(app, &items)
+    } else {
+        let label = if lang == "zh" {
+            format!("有新版本 v{update_version}…")
+        } else {
+            format!("Update available: v{update_version}…")
+        };
+        let upd = MenuItem::with_id(app, "update", &label, true, None::<&str>)?;
+        items.insert(0, &upd);
+        Menu::with_items(app, &items)
     }
 }
 
@@ -279,6 +259,31 @@ mod tests {
 /// system rounds them (Windows 11), "square" when it cannot (Windows 10).
 /// Unset elsewhere: the panel's own CSS radius applies.
 static WINDOW_CORNERS: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Rebuild the tray menu in the stored UI language (after a pause, resume or
+/// the semantic switch changed which items it offers).
+fn refresh_tray(app: &AppHandle) {
+    let lang = db::open(&app.state::<AppState>().db_path)
+        .ok()
+        .and_then(|c| db::meta_get(&c, "ui_lang").ok().flatten())
+        .unwrap_or_else(|| "en".into());
+    let _ = refresh_tray_menu(app, &lang);
+}
+
+/// Retitle the tray menu with the stored language + current badge state.
+fn refresh_tray_menu(app: &AppHandle, lang: &str) -> tauri::Result<()> {
+    let version = app
+        .state::<AppState>()
+        .update_badge
+        .lock()
+        .map(|v| v.clone())
+        .unwrap_or_default();
+    let menu = build_tray_menu(app, lang, &version)?;
+    if let Some(tray) = app.tray_by_id("main") {
+        tray.set_menu(Some(menu))?;
+    }
+    Ok(())
+}
 
 /// The palette's footprint with the preview pane open, in logical pixels.
 /// Mirrors WINDOW_WIDTH + PREVIEW_PANE_WIDTH in src/App.tsx; `show_window`
@@ -372,46 +377,6 @@ fn note_palette_misfit(app: AppHandle, panel: f64, viewport: f64, dpr: f64) {
         .map(|w| (w.scale_factor().ok(), w.inner_size().ok()))
         .unwrap_or((None, None));
     log::warn!("palette taller than its window: panel {panel} css px, viewport {viewport}, dpr {dpr}, scale {scale:?}, inner {inner:?}");
-}
-
-#[cfg(test)]
-mod clip_mcp_tests {
-    use super::clip_for_mcp;
-    use magpie_core::{clips, db};
-
-    /// issue #6: a copied key reaches MCP clients starred, plain text as is
-    #[test]
-    fn mcp_gets_keys_masked_and_plain_clips_whole() {
-        let conn = db::open_in_memory().unwrap();
-        let key = format!("ghp_{}", "a1B2".repeat(9));
-        clips::record_clip(&conn, &format!("GITHUB_TOKEN={key}"), 1000, 0).unwrap();
-        clips::record_clip(&conn, "cargo build --release", 1001, 0).unwrap();
-        let out: Vec<serde_json::Value> =
-            clips::recent_clips(&conn, 10).unwrap().into_iter().map(clip_for_mcp).collect();
-        let text: Vec<&str> = out.iter().map(|v| v["content"].as_str().unwrap()).collect();
-        assert_eq!(text, ["cargo build --release", "GITHUB_TOKEN=ghp_a1****B2a1B2"]);
-        let wire = serde_json::to_string(&out).unwrap();
-        assert!(!wire.contains(&key), "the key is nowhere in what is sent");
-        assert!(out.iter().all(|v| v["kind"] == "clip" && v["masked"].is_null()));
-    }
-}
-
-#[cfg(test)]
-mod hotkey_tests {
-    use super::{resolve_selection_hotkey, DEFAULT_SELECTION_HOTKEY};
-
-    #[test]
-    fn selection_chord_is_on_by_default_off_when_removed_custom_when_set() {
-        assert_eq!(resolve_selection_hotkey(None).as_deref(), Some(DEFAULT_SELECTION_HOTKEY));
-        assert_eq!(resolve_selection_hotkey(Some("")), None, "an explicit removal stays removed");
-        assert_eq!(resolve_selection_hotkey(Some("   ")), None);
-        assert_eq!(resolve_selection_hotkey(Some(" Ctrl+Alt+F9 ")).as_deref(), Some("Ctrl+Alt+F9"));
-    }
-
-    #[test]
-    fn the_default_never_collides_with_the_summon_chord() {
-        assert_ne!(DEFAULT_SELECTION_HOTKEY, super::DEFAULT_HOTKEY);
-    }
 }
 
 #[cfg(test)]
@@ -594,106 +559,6 @@ mod search_cancel_tests {
             .query_row("SELECT 7", [], |row| row.get(0))
             .expect("a statement started after the flag must run normally");
         assert_eq!(ok, 7);
-    }
-}
-
-#[cfg(test)]
-mod web_rank_tests {
-    use super::*;
-
-    /// issue #5: with three unrelated bookmarks every query used to list all
-    /// three. Meaning-only hits now show only when nothing shares a word
-    /// with the query, at most WEB_FUZZY_MAX of them.
-    #[test]
-    fn web_shows_meaning_only_hits_only_without_keyword_hits() {
-        let conn = db::open_in_memory().expect("in-memory db");
-        let mut values = Vec::new();
-        for i in 1..=5 {
-            values.push(format!("({i}, 'https://site{i}.example/', 'Page number {i}', '', 'chrome', 1)"));
-        }
-        values.push("(6, 'https://www.bilibili.com/', 'bilibili', '', 'chrome', 1)".into());
-        conn.execute_batch(&format!(
-            "INSERT INTO bookmarks (id, url, title, folder, browser, added_at) VALUES {};",
-            values.join(",")
-        ))
-        .unwrap();
-        let mut store = VectorStore::empty();
-        store.bookmarks = (1..=6).map(|id| (id, vec![1.0, 0.0])).collect();
-        let q = [1.0f32, 0.0];
-        let urls = |hits: &[serde_json::Value]| -> Vec<String> {
-            hits.iter().map(|h| h["url"].as_str().unwrap().to_string()).collect()
-        };
-
-        // a keyword hit exists: it is the whole list
-        let hits = rank_web(&conn, &store, "bili", Some(&q), "all", 40).unwrap();
-        assert_eq!(urls(&hits), vec!["https://www.bilibili.com/"]);
-        assert_eq!(hits[0]["fuzzy"], false);
-        assert_eq!(hits[0]["browsers"], json!(["chrome"]));
-
-        // nothing shares a word: a few meaning-only hits, marked
-        let hits = rank_web(&conn, &store, "zzqx", Some(&q), "all", 40).unwrap();
-        assert_eq!(hits.len(), WEB_FUZZY_MAX);
-        assert!(hits.iter().all(|h| h["fuzzy"] == true));
-
-        // and without the model, nothing at all
-        assert!(rank_web(&conn, &store, "zzqx", None, "all", 40).unwrap().is_empty());
-    }
-}
-
-#[cfg(test)]
-mod reload_tests {
-    use super::{reload_loaded, StdMutex};
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    /// The order of stop/spawn calls, the reinit flag afterwards, and "a
-    /// reload is on its way" as reported to the caller.
-    fn run(initing: bool, reinit: bool, status: &str) -> (Vec<&'static str>, bool, bool) {
-        let initing = AtomicBool::new(initing);
-        let reinit = AtomicBool::new(reinit);
-        let status = StdMutex::new(status.to_string());
-        let calls = StdMutex::new(Vec::new());
-        let reported = reload_loaded(
-            &initing,
-            &reinit,
-            &status,
-            || calls.lock().unwrap().push("stop"),
-            || calls.lock().unwrap().push("spawn"),
-        );
-        let calls = calls.into_inner().unwrap();
-        (calls, reinit.load(Ordering::SeqCst), reported)
-    }
-
-    #[test]
-    fn a_ready_model_is_stopped_then_reloaded_once() {
-        // stop before spawn: the load that follows is what lifts the stop
-        assert_eq!(run(false, false, "ready"), (vec!["stop", "spawn"], false, true));
-    }
-
-    #[test]
-    fn a_model_that_is_off_or_failed_is_left_alone() {
-        // nothing spawned and, above all, nothing stopped: with no load in
-        // flight there would be nobody to lift the stop
-        assert_eq!(run(false, false, ""), (vec![], false, false));
-        assert_eq!(run(false, false, "failed: no network"), (vec![], false, false));
-    }
-
-    #[test]
-    fn a_load_in_flight_gets_one_rerun_queued_instead() {
-        assert_eq!(run(true, false, "loading"), (vec!["stop"], true, true));
-        // queueing twice is still one rerun
-        assert_eq!(run(true, true, "downloading model.onnx 40%"), (vec!["stop"], true, true));
-    }
-
-    #[test]
-    fn every_stop_has_a_load_in_flight_to_lift_it() {
-        // the invariant behind the ordering: on any path that stops, either
-        // a load was already running (queued) or one is spawned right after
-        for (initing, status) in [(false, "ready"), (true, "loading"), (true, "ready")] {
-            let (calls, _, _) = run(initing, false, status);
-            if calls.contains(&"stop") {
-                assert!(initing || calls.contains(&"spawn"), "{initing} {status}: {calls:?}");
-            }
-        }
     }
 }
 
@@ -1461,137 +1326,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::search_stars,
-            commands::get_status,
-            commands::set_token,
-            commands::start_sync,
-            commands::open_repo,
-            commands::search_local,
-            commands::search_by_image,
-            commands::preview_thumb,
-            commands::set_max_file_mb,
-            commands::set_hotkey,
-            commands::set_hf_endpoint,
-            commands::list_folders,
-            commands::add_folder,
-            commands::add_folders,
-            commands::common_places,
-            commands::file_origin,
-            commands::web_details,
-            commands::recall_today,
-            commands::recall_skip,
-            commands::today_line,
-            commands::get_pinned_folders,
-            commands::set_pinned_folders,
-            commands::pinned_rows,
-            commands::open_folder,
-            commands::folder_files,
-            commands::search_scripts,
-            commands::run_script,
-            commands::scripts_folder,
-            commands::open_scripts_folder,
-            commands::set_scripts_folder,
-            commands::search_workspaces,
-            commands::list_workspaces,
-            commands::workspace_add,
-            commands::workspace_remove_item,
-            commands::workspace_delete,
-            commands::open_workspace,
-            commands::app_choices,
-            commands::get_edit_rules,
-            commands::set_edit_rules,
-            commands::edit_file,
-            commands::remove_folder,
-            commands::index_local,
-            commands::rebuild_folder,
-            commands::rebuild_stars,
-            commands::disconnect_github,
-            commands::set_app_folder,
-            commands::set_semantic,
-            commands::pause_semantic,
-            commands::run_action,
-            commands::top_processes,
-            commands::search_web,
-            commands::search_apps,
-            commands::launch_app,
-            commands::sync_bookmarks_now,
-            commands::search_clips,
-            commands::copy_image_clip,
-            commands::set_clipboard_enabled,
-            commands::set_clip_retention,
-            commands::set_clip_max_entries,
-            commands::delete_clip,
-            commands::clear_clips_now,
-            commands::copy_clip,
-            commands::set_ui_lang,
-            commands::set_app_aliases,
-            commands::set_video_indexing,
-            commands::set_video_decode,
-            commands::get_preview,
-            commands::record_hit_use,
-            commands::paste_clip,
-            commands::play_video,
-            commands::export_settings,
-            commands::import_settings,
-            commands::set_update_badge,
-            commands::set_ocr,
-            commands::set_ocr_pdf,
-            commands::set_term_notify,
-            commands::calc_query,
-            commands::toggle_pin_clip,
-            commands::copy_file_clip,
-            commands::open_log_dir,
-            commands::open_accessibility_settings,
-            take_launch_request,
-            commands::open_file,
-            restart_for_update,
-            resize_palette,
-            note_palette_misfit,
-            dismiss,
-            palette_painted,
-            commands::recent_hits,
-            commands::append_note,
-            commands::search_notes,
-            commands::set_note_path,
-            commands::open_note_file,
-            commands::set_selection_hotkey,
-            commands::set_skip_worktrees,
-            commands::set_index_threads,
-            commands::set_mcp,
-            commands::rotate_mcp_token,
-            commands::set_watch,
-            commands::set_rescan_minutes,
-            commands::get_autostart,
-            commands::set_autostart,
-            commands::app_icon,
-            commands::search_commands,
-            commands::run_system_command,
-            commands::list_processes,
-            commands::end_process,
-            commands::open_path_default,
-            commands::reveal_app,
-            commands::run_app_as_admin,
-            commands::pdf_markdown,
-            commands::save_pdf_markdown,
-            commands::copy_png,
-            commands::refresh_app_icons,
-            commands::browser_icon,
-            commands::web_sources,
-            commands::ocr_clipboard,
-            commands::list_port_processes,
-            commands::installed_editors,
-            commands::open_in_terminal,
-            commands::open_in_editor,
-            commands::trash_path,
-            commands::cached_app_icons,
-            commands::clip_diff,
-            commands::recent_downloads,
-            commands::save_clip_image,
-            commands::start_timer,
-            commands::list_timers,
-            commands::cancel_timer
-        ])
+        .invoke_handler(commands::invoke_handler())
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
     // A launcher is an accessory app, like Spotlight: no Dock icon, no Cmd-Tab

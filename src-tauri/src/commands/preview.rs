@@ -314,6 +314,79 @@ pub(crate) fn player_seek_args(exe_stem: &str, path: &str, ts_ms: i64) -> Option
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{player_seek_args, text_window};
+
+    #[test]
+    fn a_text_preview_window() {
+        // short text, no query: all of it
+        assert_eq!(text_window("hello\nworld", None, false), ("hello\nworld", false, false));
+        assert_eq!(text_window("hello\nworld", Some("  "), true), ("hello\nworld", false, false));
+        assert_eq!(text_window("", Some("x"), true), ("", false, false));
+        assert_eq!(text_window("", None, false), ("", false, false));
+        // a query that is not there: from the top
+        assert_eq!(text_window("a\nb", Some("zzz"), true), ("a\nb", false, false));
+        // long text: 400 bytes above the match, 2400 bytes in all
+        let text = format!("{}needle{}", "a".repeat(1000), "b".repeat(5000));
+        let (w, head, tail) = text_window(&text, Some("NEEDLE"), false);
+        assert_eq!((w.len(), head, tail), (2400, true, true));
+        assert!(w.starts_with(&"a".repeat(400)) && w[400..].starts_with("needle"), "{}", &w[..410]);
+        // a match near the top keeps the start
+        let (w, head, _) = text_window(&text, Some("aaa"), false);
+        assert_eq!((w.len(), head), (2400, false));
+        // multi-byte text never splits a char
+        let cjk = "汉".repeat(2000);
+        let (w, _, tail) = text_window(&cjk, None, false);
+        assert!(tail && w.len() <= 2402 && w.chars().all(|c| c == '汉'));
+    }
+
+    #[test]
+    fn a_list_window_shows_whole_lines() {
+        let names: Vec<String> = (0..300).map(|i| format!("folder/file-{i:03}.txt")).collect();
+        let list = names.join("\n");
+        let (w, head, tail) = text_window(&list, Some("file-150"), true);
+        assert!(head && tail);
+        let shown: Vec<&str> = w.lines().collect();
+        assert!(shown.iter().all(|l| names.iter().any(|n| n == l)), "only whole names: {w}");
+        assert!(shown.contains(&"folder/file-150.txt"));
+        assert_eq!(&list[list.find(w).unwrap()..][..w.len()], w);
+        // no query: from the first name
+        let (w, head, tail) = text_window(&list, None, true);
+        assert!(!head && tail && w.starts_with("folder/file-000.txt\n") && !w.ends_with('\n'));
+        // a matched name longer than the window stays whole
+        let long = format!("{}\nx{}needle{}\nlast", "a\n".repeat(300), "y".repeat(500), "z".repeat(3000));
+        let (w, _, tail) = text_window(&long, Some("needle"), true);
+        assert!(w.ends_with('z') && tail, "{}", &w[w.len() - 5..]);
+        // lowercasing that changes byte lengths does not split a char
+        let odd = format!("{}\n{}needle\nrest", "İ".repeat(700), "İ".repeat(700));
+        let _ = text_window(&odd, Some("needle"), true);
+        let _ = text_window(&odd, Some("needle"), false);
+    }
+
+    #[test]
+    fn seek_args_per_player() {
+        let p = "C:\\v\\a.mp4";
+        assert_eq!(
+            player_seek_args("vlc", p, 204_500).unwrap(),
+            vec!["--start-time=204.5".to_string(), p.to_string()]
+        );
+        assert_eq!(
+            player_seek_args("mpv", p, 5_000).unwrap()[0],
+            "--start=5.0"
+        );
+        assert_eq!(
+            player_seek_args("PotPlayerMini64", p, 3_725_000).unwrap()[1],
+            "/seek=1:02:05"
+        );
+        assert_eq!(
+            player_seek_args("mpc-hc64", p, 1500).unwrap()[2],
+            "1500"
+        );
+        assert!(player_seek_args("wmplayer", p, 0).is_none(), "no seek interface");
+    }
+}
+
 /// Play a video at a timestamp with the SYSTEM DEFAULT player when it has a
 /// seek interface (VLC / mpv / PotPlayer / MPC — resolved from the user's own
 /// file association, never overriding their choice); otherwise a plain open.

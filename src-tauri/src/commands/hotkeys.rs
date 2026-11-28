@@ -232,3 +232,21 @@ pub(crate) fn mod_chord_now(letter: char) -> Result<()> {
     clicked.map_err(|e| anyhow::anyhow!("{e}"))
 }
 
+#[cfg(test)]
+mod hotkey_tests {
+    use super::{resolve_selection_hotkey, DEFAULT_SELECTION_HOTKEY};
+
+    #[test]
+    fn selection_chord_is_on_by_default_off_when_removed_custom_when_set() {
+        assert_eq!(resolve_selection_hotkey(None).as_deref(), Some(DEFAULT_SELECTION_HOTKEY));
+        assert_eq!(resolve_selection_hotkey(Some("")), None, "an explicit removal stays removed");
+        assert_eq!(resolve_selection_hotkey(Some("   ")), None);
+        assert_eq!(resolve_selection_hotkey(Some(" Ctrl+Alt+F9 ")).as_deref(), Some("Ctrl+Alt+F9"));
+    }
+
+    #[test]
+    fn the_default_never_collides_with_the_summon_chord() {
+        assert_ne!(DEFAULT_SELECTION_HOTKEY, super::DEFAULT_HOTKEY);
+    }
+}
+

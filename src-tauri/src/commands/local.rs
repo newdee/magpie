@@ -1,4 +1,4 @@
-//! Local files: searching the index, indexing folders, and the folder list.
+//! Local files: searching the index, indexing and watching folders, and the folder list.
 
 use crate::*;
 
@@ -417,6 +417,138 @@ pub(crate) async fn rebuild_folder(
 }
 
 // ---------- application launcher ----------
+
+pub(crate) fn tag_kind(mut v: serde_json::Value, kind: &str) -> serde_json::Value {
+    v["kind"] = serde_json::Value::from(kind);
+    v
+}
+
+/// Minutes between full reconciliation walks when nothing is stored.
+pub(crate) const DEFAULT_RESCAN_MINUTES: u64 = 30;
+
+/// How often the full walk runs, in minutes; 0 means never.
+pub(crate) fn rescan_minutes(app: &AppHandle) -> u64 {
+    let state = app.state::<AppState>();
+    db::open(&state.db_path)
+        .ok()
+        .and_then(|c| db::meta_get(&c, "rescan_minutes").ok().flatten())
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_RESCAN_MINUTES)
+}
+
+/// Watch every registered folder. Events land in `pending`; the ticker
+/// turns them into scoped re-indexes. Called at startup and whenever the
+/// folder list or the switch changes: a fresh watcher replaces the old one
+/// each time, and switching off simply drops it.
+pub(crate) fn rewatch(app: &AppHandle) {
+    use notify::Watcher;
+    let state = app.state::<AppState>();
+    let conn = db::open(&state.db_path).ok();
+    let enabled = conn
+        .as_ref()
+        .and_then(|c| db::meta_get(c, "watch_enabled").ok().flatten())
+        .map(|v| v != "0")
+        .unwrap_or(true);
+    if !enabled {
+        *state.watcher.lock().unwrap() = None;
+        *state.watch_status.lock().unwrap() = String::new();
+        state.watched_folders.store(0, Ordering::SeqCst);
+        return;
+    }
+    let folders = conn.as_ref().and_then(|c| files::list_folders(c).ok()).unwrap_or_default();
+    let roots: Vec<PathBuf> = folders.iter().map(|f| PathBuf::from(&f.path)).collect();
+    let pending = state.pending.clone();
+    let built = notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
+        Ok(ev) => {
+            let now = std::time::Instant::now();
+            let mut p = pending.lock().unwrap();
+            if ev.need_rescan() {
+                // the OS dropped events: only a full walk knows what changed
+                p.rescan_all(now);
+            } else if !matches!(ev.kind, notify::EventKind::Access(_)) {
+                // dotfile churn (.git above all) never reaches the index;
+                // keep it out of the queue so it cannot force a full walk
+                for path in ev.paths.into_iter().filter(|path| !watch::is_noise(path, &roots)) {
+                    p.push(path, now);
+                }
+            }
+        }
+        Err(e) => log::warn!("file watcher: {e}"),
+    });
+    let mut watcher = match built {
+        Ok(w) => w,
+        Err(e) => {
+            log::warn!("file watcher unavailable: {e}");
+            *state.watcher.lock().unwrap() = None;
+            *state.watch_status.lock().unwrap() = format!("failed: {e}");
+            state.watched_folders.store(0, Ordering::SeqCst);
+            return;
+        }
+    };
+    let mut watched = 0usize;
+    for f in &folders {
+        match watcher.watch(Path::new(&f.path), notify::RecursiveMode::Recursive) {
+            Ok(()) => watched += 1,
+            Err(e) => log::warn!("file watcher: cannot watch {}: {e}", f.path),
+        }
+    }
+    log::info!("file watcher on {watched} of {} folders", folders.len());
+    state.watched_folders.store(watched, Ordering::SeqCst);
+    *state.watch_status.lock().unwrap() = "watching".into();
+    // the old watcher (if any) drops here and stops reporting
+    *state.watcher.lock().unwrap() = Some(watcher);
+}
+
+/// Once a second: when the disk has been quiet, hand the pending changes
+/// to a scoped re-index. A pass already running (a full walk, say) keeps
+/// them queued for the next tick.
+pub(crate) fn spawn_watch_ticker(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let now = std::time::Instant::now();
+            let batch = app.state::<AppState>().pending.lock().unwrap().take_if_quiet(now);
+            let Some(batch) = batch else { continue };
+            let started = match &batch {
+                watch::Batch::All => start_local_index(app.clone(), Scope::All),
+                watch::Batch::Paths(paths) => {
+                    log::info!("file watcher: re-indexing {} changed path(s)", paths.len());
+                    start_local_index(app.clone(), Scope::Paths(paths.clone()))
+                }
+            };
+            if !started {
+                app.state::<AppState>().pending.lock().unwrap().put_back(batch, now);
+            }
+        }
+    });
+}
+
+/// Switch the file watcher on or off (default on). Persisted, applied now;
+/// switching on also runs a full walk, since what changed meanwhile is
+/// unknown.
+#[tauri::command]
+pub(crate) async fn set_watch(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    {
+        let conn = state.db.lock().await;
+        db::meta_set(&conn, "watch_enabled", if enabled { "1" } else { "0" }).map_err(err_str)?;
+    }
+    rewatch(&app);
+    if enabled {
+        spawn_local_index(app);
+    }
+    Ok(())
+}
+
+/// Minutes between full reconciliation walks (0 = never). Read by the
+/// periodic loop once a minute, so it applies without a restart.
+#[tauri::command]
+pub(crate) async fn set_rescan_minutes(state: State<'_, AppState>, minutes: u32) -> Result<(), String> {
+    let conn = state.db.lock().await;
+    db::meta_set(&conn, "rescan_minutes", &minutes.to_string()).map_err(err_str)?;
+    Ok(())
+}
+
+// ---------- launch at login ----------
 
 #[tauri::command]
 pub(crate) async fn open_file(state: State<'_, AppState>, path: String) -> Result<(), String> {

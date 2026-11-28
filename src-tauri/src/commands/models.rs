@@ -1,4 +1,4 @@
-//! Local models: semantic search, OCR and image search, loading and unloading them.
+//! Local models and the indexers they run: semantic, OCR, image and video search.
 
 use crate::*;
 
@@ -34,6 +34,132 @@ pub(crate) async fn set_hf_endpoint(
         spawn_siglip_init(app);
     }
     Ok(())
+}
+
+/// Background pass: shot-detect + embed every new/changed video in the
+/// indexed folders. Needs the image model; holds its lock per video (search
+/// degrades to "busy indexing" exactly like bulk image embedding does).
+pub(crate) fn spawn_video_index(app: AppHandle) {
+    let state = app.state::<AppState>();
+    // shots are found through the image model: without it, decoding (and
+    // fetching ffmpeg, ~80 MB) buys nothing. It runs again once the model
+    // is up (see spawn_siglip_init), so semantic search off or paused costs
+    // nothing here (#8)
+    if state.siglip.lock().unwrap().is_none() {
+        return;
+    }
+    if state.video_indexing.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let db_path = state.db_path.clone();
+    let model_dir = state.model_dir.clone();
+    let siglip = state.siglip.clone();
+    let store = state.store.clone();
+    let running = state.video_indexing.clone();
+    let note = state.video_note.clone();
+    let ffmpeg_status = state.ffmpeg_status.clone();
+    std::thread::spawn(move || {
+        let result = (|| -> Result<usize> {
+            let conn = db::open(&db_path)?;
+            let enabled = db::meta_get(&conn, "video_indexing")
+                .ok()
+                .flatten()
+                .map(|v| v != "0")
+                .unwrap_or(true);
+            if !enabled {
+                return Ok(0);
+            }
+            let pending = magpie_core::videos::pending_videos(&conn)?;
+            magpie_core::videos::prune_orphan_shots(&conn)?;
+            if pending.is_empty() {
+                return Ok(0);
+            }
+            // resolve ffmpeg once per pass (may download a static build);
+            // the settings row mirrors progress via ffmpeg_status
+            let fs2 = ffmpeg_status.clone();
+            let (_, label) = magpie_core::videos::ensure_ffmpeg_with(&model_dir, &mut move |m| {
+                *fs2.lock().unwrap() = m;
+            })?;
+            log::info!("ffmpeg resolved: {label}");
+            *ffmpeg_status.lock().unwrap() = label.to_string();
+            let total = pending.len();
+            let mut done = 0usize;
+            for (file_id, path, mtime) in pending {
+                let _ = app.emit(
+                    "local-progress",
+                    json!({ "stage": "videos", "done": done, "total": total }),
+                );
+                // hold the model only per video; skip (retry next pass) if a
+                // bulk image embed owns it right now
+                let opts = decode_opts_from_meta(&conn);
+                let indexed = match siglip.try_lock() {
+                    Ok(mut guard) => match guard.as_mut() {
+                        Some(s) => {
+                            magpie_core::videos::index_video(&conn, s, file_id, &path, mtime, opts)
+                        }
+                        None => return Ok(done), // model gone (reinit) — stop quietly
+                    },
+                    Err(_) => continue,
+                };
+                match indexed {
+                    Ok(_) => done += 1,
+                    Err(e) => {
+                        // a broken file must not wedge the queue: record the
+                        // attempt at this mtime and move on
+                        log::warn!("video index {path}: {e}");
+                        let _ = conn.execute(
+                            "INSERT INTO video_index (file_id, mtime, duration_ms, shot_count, indexed_at)
+                             VALUES (?1, ?2, 0, 0, strftime('%s','now'))
+                             ON CONFLICT(file_id) DO UPDATE SET mtime = excluded.mtime",
+                            magpie_core::rusqlite::params![file_id, mtime],
+                        );
+                    }
+                }
+            }
+            Ok(done)
+        })();
+        match result {
+            Ok(n) => {
+                *note.lock().unwrap() = String::new();
+                if n > 0 {
+                    reload_store(&db_path, &store);
+                    let _ = app.emit("local-done", json!({ "videos": n }));
+                    // fresh shots may need frame OCR (no-op when OCR is off)
+                    spawn_ocr_index(app.clone());
+                }
+            }
+            Err(e) => {
+                *note.lock().unwrap() = e.to_string();
+                log::warn!("video indexing failed: {e:#}");
+                let _ = app.emit("local-error", format!("video indexing: {e}"));
+            }
+        }
+        running.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Decode limits from meta (threads default 2, hwaccel default off).
+pub(crate) fn decode_opts_from_meta(conn: &magpie_core::rusqlite::Connection) -> magpie_core::videos::DecodeOpts {
+    let threads = db::meta_get(conn, "video_decode_threads")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(2);
+    let hwaccel = db::meta_get(conn, "video_hwaccel")
+        .ok()
+        .flatten()
+        .map(|v| v == "1")
+        .unwrap_or(false);
+    magpie_core::videos::DecodeOpts { threads, hwaccel }
+}
+
+/// The thread cap the model sessions load with (see `magpie_core::threads`).
+/// A database that will not open falls back to the default cap rather than
+/// to every core: the polite choice is the safe one.
+pub(crate) fn index_threads(db_path: &std::path::Path) -> usize {
+    db::open(db_path)
+        .map(|c| magpie_core::threads::from_meta(&c))
+        .unwrap_or(magpie_core::threads::DEFAULT)
 }
 
 /// Text model status while semantic search is off or not chosen yet (#8).

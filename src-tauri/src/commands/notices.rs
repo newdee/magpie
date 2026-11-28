@@ -1,59 +1,6 @@
-//! The tray menu and terminal-finished notices.
+//! Notices when a long command in a terminal finishes.
 
 use crate::*;
-
-/// Tray labels for a UI language ("zh" or anything else = English).
-pub(crate) fn tray_labels(lang: &str) -> [&'static str; 4] {
-    if lang == "zh" {
-        ["显示", "立即同步", "设置…", "退出"]
-    } else {
-        ["Show", "Sync now", "Settings…", "Quit"]
-    }
-}
-
-/// `update_version`: non-empty adds a "new version available" item on top.
-pub(crate) fn build_tray_menu(
-    app: &AppHandle,
-    lang: &str,
-    update_version: &str,
-) -> tauri::Result<Menu<tauri::Wry>> {
-    let l = tray_labels(lang);
-    let show = MenuItem::with_id(app, "show", l[0], true, None::<&str>)?;
-    let sync_item = MenuItem::with_id(app, "sync", l[1], true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "settings", l[2], true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", l[3], true, None::<&str>)?;
-    // pause / resume semantic search (#8), only while it is switched on
-    let state = app.state::<AppState>();
-    let pause = if semantic_choice(&state) == magpie_core::semantic::Choice::On {
-        let paused = state.models_paused.load(Ordering::SeqCst);
-        let (id, label) = match (paused, lang == "zh") {
-            (false, true) => ("pause", "暂停语义搜索（释放内存）"),
-            (false, false) => ("pause", "Pause semantic search (free memory)"),
-            (true, true) => ("resume", "恢复语义搜索"),
-            (true, false) => ("resume", "Resume semantic search"),
-        };
-        Some(MenuItem::with_id(app, id, label, true, None::<&str>)?)
-    } else {
-        None
-    };
-    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&show, &sync_item, &settings_item];
-    if let Some(p) = &pause {
-        items.push(p);
-    }
-    items.push(&quit);
-    if update_version.is_empty() {
-        Menu::with_items(app, &items)
-    } else {
-        let label = if lang == "zh" {
-            format!("有新版本 v{update_version}…")
-        } else {
-            format!("Update available: v{update_version}…")
-        };
-        let upd = MenuItem::with_id(app, "update", &label, true, None::<&str>)?;
-        items.insert(0, &upd);
-        Menu::with_items(app, &items)
-    }
-}
 
 /// 节气 reminders on or off. Unset, they follow the interface language:
 /// on in Chinese, off in English (the verse means little untranslated).
@@ -134,30 +81,5 @@ pub(crate) fn show_term_notice(app: &AppHandle, term: &str, line: &str, source: 
         use tauri_plugin_notification::NotificationExt;
         let _ = app.notification().builder().title(&title).body(format!("{line}\n{source}")).show();
     }
-}
-
-/// Rebuild the tray menu in the stored UI language (after a pause, resume or
-/// the semantic switch changed which items it offers).
-pub(crate) fn refresh_tray(app: &AppHandle) {
-    let lang = db::open(&app.state::<AppState>().db_path)
-        .ok()
-        .and_then(|c| db::meta_get(&c, "ui_lang").ok().flatten())
-        .unwrap_or_else(|| "en".into());
-    let _ = refresh_tray_menu(app, &lang);
-}
-
-/// Retitle the tray menu with the stored language + current badge state.
-pub(crate) fn refresh_tray_menu(app: &AppHandle, lang: &str) -> tauri::Result<()> {
-    let version = app
-        .state::<AppState>()
-        .update_badge
-        .lock()
-        .map(|v| v.clone())
-        .unwrap_or_default();
-    let menu = build_tray_menu(app, lang, &version)?;
-    if let Some(tray) = app.tray_by_id("main") {
-        tray.set_menu(Some(menu))?;
-    }
-    Ok(())
 }
 

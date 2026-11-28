@@ -11,11 +11,6 @@ pub(crate) struct TauriBackend {
     pub(crate) app: AppHandle,
 }
 
-pub(crate) fn tag_kind(mut v: serde_json::Value, kind: &str) -> serde_json::Value {
-    v["kind"] = serde_json::Value::from(kind);
-    v
-}
-
 /// A clip as the MCP server hands it out: passwords and keys never leave for
 /// another program in the clear, whatever the palette shows (issue #6).
 pub(crate) fn clip_for_mcp(mut c: clips::ClipHit) -> serde_json::Value {
@@ -234,4 +229,26 @@ pub(crate) async fn rotate_mcp_token(app: AppHandle, state: State<'_, AppState>)
 }
 
 // ---------- file watcher ----------
+
+#[cfg(test)]
+mod clip_mcp_tests {
+    use super::clip_for_mcp;
+    use magpie_core::{clips, db};
+
+    /// issue #6: a copied key reaches MCP clients starred, plain text as is
+    #[test]
+    fn mcp_gets_keys_masked_and_plain_clips_whole() {
+        let conn = db::open_in_memory().unwrap();
+        let key = format!("ghp_{}", "a1B2".repeat(9));
+        clips::record_clip(&conn, &format!("GITHUB_TOKEN={key}"), 1000, 0).unwrap();
+        clips::record_clip(&conn, "cargo build --release", 1001, 0).unwrap();
+        let out: Vec<serde_json::Value> =
+            clips::recent_clips(&conn, 10).unwrap().into_iter().map(clip_for_mcp).collect();
+        let text: Vec<&str> = out.iter().map(|v| v["content"].as_str().unwrap()).collect();
+        assert_eq!(text, ["cargo build --release", "GITHUB_TOKEN=ghp_a1****B2a1B2"]);
+        let wire = serde_json::to_string(&out).unwrap();
+        assert!(!wire.contains(&key), "the key is nowhere in what is sent");
+        assert!(out.iter().all(|v| v["kind"] == "clip" && v["masked"].is_null()));
+    }
+}
 

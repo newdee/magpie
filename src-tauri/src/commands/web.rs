@@ -152,3 +152,46 @@ pub(crate) fn sync_bookmarks_now(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod web_rank_tests {
+    use super::*;
+
+    /// issue #5: with three unrelated bookmarks every query used to list all
+    /// three. Meaning-only hits now show only when nothing shares a word
+    /// with the query, at most WEB_FUZZY_MAX of them.
+    #[test]
+    fn web_shows_meaning_only_hits_only_without_keyword_hits() {
+        let conn = db::open_in_memory().expect("in-memory db");
+        let mut values = Vec::new();
+        for i in 1..=5 {
+            values.push(format!("({i}, 'https://site{i}.example/', 'Page number {i}', '', 'chrome', 1)"));
+        }
+        values.push("(6, 'https://www.bilibili.com/', 'bilibili', '', 'chrome', 1)".into());
+        conn.execute_batch(&format!(
+            "INSERT INTO bookmarks (id, url, title, folder, browser, added_at) VALUES {};",
+            values.join(",")
+        ))
+        .unwrap();
+        let mut store = VectorStore::empty();
+        store.bookmarks = (1..=6).map(|id| (id, vec![1.0, 0.0])).collect();
+        let q = [1.0f32, 0.0];
+        let urls = |hits: &[serde_json::Value]| -> Vec<String> {
+            hits.iter().map(|h| h["url"].as_str().unwrap().to_string()).collect()
+        };
+
+        // a keyword hit exists: it is the whole list
+        let hits = rank_web(&conn, &store, "bili", Some(&q), "all", 40).unwrap();
+        assert_eq!(urls(&hits), vec!["https://www.bilibili.com/"]);
+        assert_eq!(hits[0]["fuzzy"], false);
+        assert_eq!(hits[0]["browsers"], json!(["chrome"]));
+
+        // nothing shares a word: a few meaning-only hits, marked
+        let hits = rank_web(&conn, &store, "zzqx", Some(&q), "all", 40).unwrap();
+        assert_eq!(hits.len(), WEB_FUZZY_MAX);
+        assert!(hits.iter().all(|h| h["fuzzy"] == true));
+
+        // and without the model, nothing at all
+        assert!(rank_web(&conn, &store, "zzqx", None, "all", 40).unwrap().is_empty());
+    }
+}
+
