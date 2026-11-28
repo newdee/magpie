@@ -7,6 +7,8 @@
 //! doesn't parse returns None — the caller treats that as "not a formula"
 //! and shows normal search results.
 
+mod tz;
+
 /// A successful evaluation: the display string, plus an alternate rendering
 /// (hex for integer results when the input used hex/binary literals).
 #[derive(Debug, PartialEq)]
@@ -20,7 +22,7 @@ pub fn eval(query: &str) -> Option<CalcResult> {
     if q.len() < 2 || q.len() > 200 {
         return None;
     }
-    if let Some(r) = crate::tz::eval(q) {
+    if let Some(r) = tz::eval(q) {
         return Some(r);
     }
     if let Some(r) = eval_date(q) {

@@ -12,7 +12,7 @@
 use chrono::{DateTime, FixedOffset, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
-use crate::calc::CalcResult;
+use super::CalcResult;
 
 pub fn eval(q: &str) -> Option<CalcResult> {
     let now = Utc::now();
