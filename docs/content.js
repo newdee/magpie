@@ -1,335 +1,350 @@
-// All page copy, in both languages. One source of truth so the two versions
-// can never drift apart: the page swaps text nodes, it never reloads.
+// Website copy in English and Simplified Chinese.
 window.CONTENT = {
   en: {
-    "nav.tour": "Tour",
-    "hero.eyebrow": "Local-first · Open source",
-    "stat.sources": "sources",
-    "stat.local": "on your machine",
-    "stat.embed": "per query",
-    "stat.platforms": "platforms",
+    "page.title": "magpie · Desktop search and app launcher",
+    "nav.tour": "Features",
+    "hero.eyebrow": "Local search · Open source",
+    "stat.sources": "search sources",
+    "stat.local": "local indexing",
+    "stat.embed": "to embed a query",
+    "stat.platforms": "desktop platforms",
     "nav.download": "Download",
-    "hero.title": "Everything you saved.<br />One keystroke away.",
-    "hero.lede":
-      "A search box you open with a hotkey. It covers your files, screenshots and videos, GitHub stars, browser bookmarks and history, and your clipboard. It matches by meaning, so half a file name is usually enough. The index and the models stay on your computer and work offline.",
+    "hero.title": "Desktop search with magpie",
+    "hero.lede": "Press Alt+Space to find files, screenshots, video scenes, starred GitHub repositories, browser pages and clipboard history, or to launch an app. Search by name or by what you remember about the content. Indexing and search run on your computer.",
     "hero.download": "Download",
     "hero.source": "View source",
     "hero.meta": "Free · MIT · Windows / macOS / Linux",
-    "g1.title": "What it searches",
-    "g1.sub": "Six sources in one box. <kbd>Tab</kbd> switches between them.",
-    "g2.title": "It reads the contents",
-    "g2.sub":
-      "Besides file names, magpie looks at what is in your pictures and videos, and reads the text in them.",
-    "g3.title": "Tools in the box",
-    "g3.sub": "Some queries have an answer rather than results. <kbd>Enter</kbd> copies it.",
-    "g4.title": "Day to day",
-    "g4.sub": "Details you notice once it becomes part of your routine.",
-    "g6.title": "For AI assistants",
-    "g6.sub": "With the MCP server on, Claude Code, Cursor and other MCP clients can query the same index. It is off by default.",
-    "rest.title": "More",
-    "rest.sub": "Smaller features, in no particular order.",
-    "g5.title": "Privacy",
-    "stars.title": "Star history",
-    "stars.cta": "Add yours",
-    "close.title": "Find what you saved, with one hotkey.",
-    "close.docs": "Full documentation",
-    "footer.built": "Built with Rust + Tauri.",
+    "g1.title": "Files, apps and saved items",
+    "g1.sub": "Use <kbd>Tab</kbd> to switch between Local, Stars, Web and Clipboard.",
+    "g2.title": "Search by content",
+    "g2.sub": "Describe an image or scene, or search for text recognized by OCR.",
+    "g3.title": "Commands in the search box",
+    "g3.sub": "Type a calculation or a conversion. Press <kbd>Enter</kbd> to copy the answer.",
+    "g4.title": "Workspaces and shortcuts",
+    "g4.sub": "Group the items you open together, run a script, or revisit an older bookmark.",
+    "g6.title": "MCP for AI assistants",
+    "g6.sub": "Claude Code, Cursor and other MCP clients can search the same index through an optional local server.",
+    "rest.title": "More features and settings",
+    "rest.sub": "File actions, system commands, and options for indexing and the search window.",
+    "g5.title": "Indexing and privacy",
+    "stars.title": "GitHub star history",
+    "stars.cta": "View on GitHub",
+    "close.title": "Install magpie",
+    "close.docs": "Read the README",
+    "footer.built": "Built with Rust and Tauri"
   },
   zh: {
-    "nav.tour": "功能",
-    "hero.eyebrow": "本地运行 · 开源免费",
+    "page.title": "magpie · 桌面搜索和应用启动器",
+    "nav.tour": "功能介绍",
+    "hero.eyebrow": "本机搜索 · 开源",
     "stat.sources": "个搜索来源",
-    "stat.local": "本机处理",
-    "stat.embed": "理解一次查询",
-    "stat.platforms": "个平台",
+    "stat.local": "本机索引",
+    "stat.embed": "生成查询向量",
+    "stat.platforms": "个桌面平台",
     "nav.download": "下载",
-    "hero.title": "你存过的东西，<br />它都能叼回来。",
-    "hero.lede":
-      "喜鹊爱把亮晶晶的小玩意儿往窝里衔，magpie 替你衔回来的，是文件、截图、视频、GitHub star、书签和剪贴板。名字只记得半截也不要紧，说个大概就能对上号。东西都放在本机，一步也不出门。",
+    "hero.title": "用 magpie 搜索本机内容",
+    "hero.lede": "按 Alt+Space 打开 magpie，查找文件、截图、视频镜头、加星的 GitHub 仓库、浏览器页面或剪贴板历史，也可以直接启动应用。可以按名称搜，也可以描述记得的内容。索引和搜索都在本机运行。",
     "hero.download": "下载",
     "hero.source": "查看源码",
     "hero.meta": "免费 · MIT · Windows / macOS / Linux",
-    "g1.title": "能搜什么",
-    "g1.sub": "六个来源，一个搜索框，<kbd>Tab</kbd> 键来回切换。",
-    "g2.title": "认名字，更认内容",
-    "g2.sub": "文件名只是门面。图里画了什么、视频里演了什么、上面印着什么字，magpie 都看在眼里。",
-    "g3.title": "搜索框里的百宝箱",
-    "g3.sub": "有些事犯不着兴师动众去搜。输进去，按 <kbd>Enter</kbd>，结果就进了剪贴板。",
-    "g4.title": "日常用着顺手",
-    "g4.sub": "好不好用，往往就差在这些细枝末节上。",
-    "g6.title": "给 AI 助手也开一扇门",
-    "g6.sub": "打开 MCP 之后，Claude Code、Cursor 等支持 MCP 的工具也能借用这份索引。默认关闭。",
-    "rest.title": "零零碎碎，还有这些",
-    "rest.sub": "都是些小功能，用久了自然会碰上。",
-    "g5.title": "隐私，经得起查",
-    "stars.title": "Star 增长",
-    "stars.cta": "来一颗",
-    "close.title": "东西随手放，找时一键到。",
-    "close.docs": "完整文档",
-    "footer.built": "用 Rust + Tauri 构建。",
-  },
+    "g1.title": "文件、应用和收藏",
+    "g1.sub": "按 <kbd>Tab</kbd> 在本地、Stars、Web 和剪贴板之间切换。",
+    "g2.title": "按内容搜索",
+    "g2.sub": "可以描述图像和镜头，也可以搜索 OCR 识别出来的文字。",
+    "g3.title": "搜索框命令",
+    "g3.sub": "输入算式或转换命令即可查看结果，按 <kbd>Enter</kbd> 复制。",
+    "g4.title": "工作现场和快捷操作",
+    "g4.sub": "可以一起打开一组项目、运行自己的脚本，也可以回看以前收藏的书签。",
+    "g6.title": "通过 MCP 连接 AI 助手",
+    "g6.sub": "开启本机 MCP 服务后，Claude Code、Cursor 等客户端可以查询同一份索引。",
+    "rest.title": "其他功能和设置",
+    "rest.sub": "文件操作、系统命令，以及索引和搜索窗口的设置。",
+    "g5.title": "索引和隐私",
+    "stars.title": "GitHub Star 趋势",
+    "stars.cta": "在 GitHub 上查看",
+    "close.title": "安装 magpie",
+    "close.docs": "阅读使用说明",
+    "footer.built": "使用 Rust 和 Tauri 构建"
+  }
 };
 
-// Feature cards: one screenshot each, grouped by section id.
+// Feature cards, grouped by section.
 window.FEATURES = {
   g1: [
     {
       img: "files.png",
       tag: "Local files",
+      tagZh: "本地文件",
       en: {
-        t: "Files, contents too",
-        d: "Add the folders you work in. Any file can be found by name, and about 80 text formats plus PDF and Office documents can be searched by their contents. The matching line is highlighted. A file packed in a ZIP finds the ZIP, and the preview lists what else is in it.",
+        t: "Local file search",
+        d: "Add the folders you want to search. magpie searches filenames and reads about 80 text formats, as well as PDF and Office files. It highlights the matching passage. Search for a file inside a ZIP by name to find the archive, then preview the list of files."
       },
       zh: {
-        t: "本地文件，连正文也搜",
-        d: "把常用的文件夹交给它。按名字找自不必说，约 80 种文本格式外加 PDF、Office 文档，连正文也能搜，命中的那一行高亮标出。打包在 ZIP 里的文件，也能把那个 ZIP 找出来，预览里还能看到包里有什么。",
-      },
+        t: "搜索本地文件",
+        d: "添加想搜索的文件夹后，可以按文件名查找，也可以搜索约 80 种文本格式和 PDF、Office 文档的正文。命中的正文会高亮。输入 ZIP 包内的文件名可以找到压缩包，预览里能看包内列表。"
+      }
     },
     {
       img: "apps.png",
       tag: "App launcher",
+      tagZh: "应用启动",
       en: {
-        t: "Also an app launcher",
-        d: "Type part of an app's name and press Enter. It matches the start of a word, the middle, or initials such as vsc. Chinese app names match by pinyin, and you can add your own aliases. Apps on an external drive are found once you add their folder.",
+        t: "Launch apps",
+        d: "Type the beginning, middle or initials of an app name, such as vsc for Visual Studio Code, and press Enter. Chinese names match by pinyin and you can set aliases. Add an app folder to include programs on an external drive."
       },
       zh: {
-        t: "顺带当个启动器",
-        d: "敲应用名里的几个字，回车即开。开头、中间、首字母缩写（vsc 这种）都认得；中文应用名打拼音就行，还能给应用起个顺口的别名。装在外接硬盘上的应用，把文件夹加进来也一样找得到。",
-      },
+        t: "启动应用",
+        d: "输入应用名称的开头、片段或首字母，比如用 vsc 找 Visual Studio Code，按回车启动。中文名支持拼音，也可以自定义别名。添加应用文件夹后，装在外接盘上的应用也能搜到。"
+      }
     },
     {
       img: "stars.png",
       tag: "GitHub stars",
+      tagZh: "GitHub Stars",
       en: {
-        t: "Stars, READMEs too",
-        d: "Every repo you starred is indexed together with its README, so a single sentence you remember from the README is enough to find it. Sort by relevance, by when you starred it, or by star count.",
+        t: "Search GitHub stars",
+        d: "Search your starred repositories by name or by a phrase from a README. Results can be sorted by relevance, the date you starred them, or star count."
       },
       zh: {
-        t: "star 过就跑不了",
-        d: "所有 star 过的仓库连同 README 一并收录。哪怕只记得 README 里的某一句话，也能顺藤摸瓜找回项目。可按相关度、star 时间、星数排序。",
-      },
+        t: "搜索 GitHub 收藏",
+        d: "可以按仓库名查找，也可以输入 README 里记得的一句话。结果可按相关度、加星时间或星数排序。"
+      }
     },
     {
       img: "web.png",
       tag: "Bookmarks + history",
+      tagZh: "浏览器数据",
       en: {
         t: "Bookmarks and history",
-        d: "Read from Chrome, Edge and other Chromium browsers, and from Firefox and its forks such as LibreWolf, Zen and Floorp, across all profiles. A URL saved in several browsers is listed once, with each browser's icon. Pages you open often rank higher.",
+        d: "magpie reads every profile from detected Chromium browsers such as Chrome and Edge, and Firefox-based browsers such as LibreWolf, Zen and Floorp. A URL appears once with icons for each browser. Frequent visits raise its rank."
       },
       zh: {
-        t: "书签和浏览记录",
-        d: "Chrome、Edge 这些 Chromium 系，Firefox、LibreWolf、Zen、Floorp 这些 Firefox 系，所有 profile 的书签和历史一网打尽。同一个网址散在几个浏览器里，合并成一条，右边挂着各自的浏览器图标；常去的网页排在前头。",
-      },
+        t: "书签和浏览历史",
+        d: "读取 Chrome、Edge 等 Chromium 系浏览器，以及 Firefox、LibreWolf、Zen、Floorp 等 Firefox 系浏览器的各个用户配置。同一网址合并显示，并标出来源浏览器。常访问的页面排得更靠前。"
+      }
     },
     {
       img: "clipboard.png",
       tag: "Clipboard",
+      tagZh: "剪贴板",
       en: {
         t: "Clipboard history",
-        d: "Off by default and stored locally. Copy an old entry again, paste it into the app you were using, or pin the ones you use daily. Anything your password manager marks as confidential is never stored, and passwords or keys you copy yourself show with the middle starred.",
+        d: "Enable local clipboard history to copy, paste or pin earlier entries. Paste can return directly to the app you were using. Clips marked confidential by password managers are skipped on Windows and macOS. Recognized passwords and keys in ordinary clips are masked."
       },
       zh: {
         t: "剪贴板历史",
-        d: "默认关闭，开了也只存在本机。旧内容可以再复制一遍、直接粘回刚才的应用，天天用的还能钉住。密码管理器标成机密的内容，一个字也不留；自己复制的密码、密钥，只露个头尾，中间打上星号。",
-      },
+        d: "剪贴板历史默认关闭，开启后只存在本机。旧条目可以重新复制、粘贴回原应用或置顶。Windows 和 macOS 上会跳过密码管理器标为机密的内容。普通条目里能识别的密码和密钥会打码。"
+      }
     },
     {
       img: "clip-image.png",
       tag: "Copied images",
+      tagZh: "剪贴板图片",
       en: {
         t: "Copied images",
-        d: "Images you copy are kept with a thumbnail. Describe what was in the picture to find it again, the same way you search image files.",
+        d: "Copied images have thumbnails. Search by describing the picture, just as you would for an image file."
       },
       zh: {
-        t: "复制的截图有迹可循",
-        d: "以图片形式复制的内容会连缩略图一起记下。回头描述一下画面，就能把它找出来，和搜图片文件一个路数。",
-      },
+        t: "复制过的图片",
+        d: "复制过的图片带缩略图。和搜索图片文件一样，可以描述画面来找。"
+      }
     },
     {
       img: "videos.png",
       tag: "Video scenes",
+      tagZh: "视频镜头",
       en: {
-        t: "A scene inside a video",
-        d: "Videos are split into shots. Describe a scene, or drop in a picture, to jump to that point with its timestamp. Enter starts playback there.",
+        t: "Find a scene in a video",
+        d: "Search a description or drop in an image to find a matching shot. The result shows the time range. With a supported player, Enter starts playback there."
       },
       zh: {
-        t: "视频里的某个画面",
-        d: "视频会被切成一个个镜头。描述记忆里的画面，或者拖进一张图，就能定位到那一段，回车从那里开始播。从前是大海捞针，现在是按图索骥。",
-      },
-    },
+        t: "查找视频镜头",
+        d: "描述画面或拖入一张图片，可以找出匹配的镜头和时间范围。默认播放器支持跳转时，按回车从该位置播放。"
+      }
+    }
   ],
   g2: [
     {
       img: "images.png",
       tag: "Images",
+      tagZh: "图片",
       en: {
-        t: "Images by content",
-        d: "Describe an image in any language, or drop one in to find similar ones. The image model runs locally.",
+        t: "Find similar images",
+        d: "Describe the image in your own language, or drop in a picture to find visually similar files. The image model runs locally."
       },
       zh: {
-        t: "看图说话，按画面找图",
-        d: "用一句话描述图片内容，中文英文都行；也可以拖一张图进来，找长得相像的。识图模型就在本机运行。",
-      },
+        t: "描述图片或以图搜图",
+        d: "用中文、英文等语言描述画面，或者拖入一张图查找相似文件。图片模型在本机运行。"
+      }
     },
     {
       img: "ocr.png",
       tag: "Text in images",
+      tagZh: "图片 OCR",
       en: {
-        t: "Text in screenshots",
-        d: "Turn on OCR in settings and the Chinese and English text in your images becomes searchable. Useful for error messages and chat logs you took screenshots of.",
+        t: "Search text in screenshots",
+        d: "Enable OCR in Settings to search Chinese and English text in images, such as an error message in a screenshot or a line from a chat."
       },
       zh: {
-        t: "截图里的字，也能搜",
-        d: "在设置里打开 OCR，图片里的中英文会被识别出来。几周前截下的报错、聊天记录，不必再一张张去翻。",
-      },
+        t: "搜索截图里的文字",
+        d: "在设置里开启 OCR 后，可以搜索图片上的中英文，比如截图里的报错信息或聊天记录。"
+      }
     },
     {
       img: "ocr-video.png",
       tag: "Text in videos",
+      tagZh: "视频 OCR",
       en: {
-        t: "Text in videos",
-        d: "The same applies to video frames: subtitles, slides, code on a shared screen. Opening a result starts playback where the text appears.",
+        t: "Search text in videos",
+        d: "OCR reads subtitles, slide text and code shown in video frames. With a supported player, the result opens at the scene where the text appears."
       },
       zh: {
-        t: "视频里的字幕和板书",
-        d: "视频画面里的字也照读不误，字幕、幻灯片、别人共享屏幕上的代码都在其列。点开结果，从那段文字出现的地方开始播放。",
-      },
+        t: "搜索视频画面里的文字",
+        d: "OCR 可以识别视频画面上的字幕、幻灯片文字和代码。播放器支持跳转时，打开结果会定位到文字所在的镜头。"
+      }
     },
     {
       img: "crosslang.png",
       tag: "Any language",
+      tagZh: "跨语言",
       en: {
-        t: "Any language",
-        d: "A Chinese query finds English READMEs, and the reverse. The model covers 100+ languages, so it doesn't matter which one the original was in.",
+        t: "Search across languages",
+        d: "Use a Chinese query to find an English README, or the reverse. The text model supports more than 100 languages."
       },
       zh: {
-        t: "中文问，英文答",
-        d: "用中文搜，英文 README 照样找得到，反之亦然。模型懂一百多种语言，不必记得当初读的是哪国文字。",
-      },
+        t: "跨语言搜索",
+        d: "可以用中文查英文 README，也可以用英文查中文资料。文本模型支持 100 多种语言。"
+      }
     },
     {
       img: "preview.png",
       tag: "Preview",
+      tagZh: "预览",
       en: {
-        t: "Preview first",
-        d: "<kbd>→</kbd> opens a preview beside the list: file text with your terms highlighted, the full image, a video's shots, the top of a README. A download also says which site it came from; a bookmark says where you saved it, when, and how often you went back.",
+        t: "Preview a result",
+        d: "<kbd>→</kbd> shows a highlighted text excerpt, a full image, a strip of video shots or the beginning of a README. A download can show its source site. A bookmark preview shows where and when it was saved and how often it was visited."
       },
       zh: {
-        t: "先看一眼，再打开",
-        d: "按 <kbd>→</kbd> 在列表旁展开预览：文件正文带高亮，图片看大图，视频看镜头，仓库看 README 开头。下载来的文件还会显示是从哪个网站下的；书签会写明收藏在哪、什么时候收藏、回来看过几次。",
-      },
-    },
+        t: "预览搜索结果",
+        d: "按 <kbd>→</kbd> 查看高亮正文、大图、视频镜头或 README 开头。下载文件可以显示来源站点，书签预览可以查看保存位置、收藏时间和访问次数。"
+      }
+    }
   ],
   g3: [
     {
       img: "calc.png",
       tag: "Calculator",
+      tagZh: "计算器",
       en: {
-        t: "Math, units and dates",
-        d: "3*(5+2)^2, 0xff + 1, 100 mb to gb, 32 f to c, today + 30d, until 2026-10-01. The answer appears above the results, and Enter copies it.",
+        t: "Calculations, units and dates",
+        d: "Try 3*(5+2)^2, 0xff + 1, 100 mb to gb, 32 f to c, today + 30d or until 2026-10-01. The answer appears at the top. Press Enter to copy it."
       },
       zh: {
-        t: "算数、换单位、算日子",
-        d: "3*(5+2)^2、0xff + 1、100 mb to gb、32 f to c、today + 30d、until 2026-10-01，答案直接出现在结果上方，回车复制。",
-      },
+        t: "计算、单位换算和日期",
+        d: "例如 3*(5+2)^2、0xff + 1、100 mb to gb、32 f to c、today + 30d 或 until 2026-10-01。结果显示在列表顶部，按回车复制。"
+      }
     },
     {
       img: "color.png",
       tag: "Generators",
+      tagZh: "生成工具",
       en: {
-        t: "Colors, IDs, passwords",
-        d: "#ff6600 shows the color with its rgb and hsl values. The same box generates a uuid, converts ts 1700000000 to a date, makes a password with pwd 24, and encodes or decodes b64 and URLs.",
+        t: "Colors, UUIDs and passwords",
+        d: "#ff6600 shows a swatch and the RGB and HSL values. Use uuid for a UUID, ts 1700000000 for a date, or pwd 24 for a password. The box also handles Base64 and URL encoding and decoding."
       },
       zh: {
-        t: "颜色、UUID、密码",
-        d: "输入 #ff6600，色块和 rgb、hsl 一并给出。同一个框还能生成 uuid、把 ts 1700000000 换算成日期、用 pwd 24 生成密码，b64 和网址的编码解码也不在话下。",
-      },
+        t: "颜色、UUID 和密码",
+        d: "#ff6600 显示色块以及 RGB、HSL 值。uuid 生成 UUID，ts 1700000000 把时间戳转成日期，pwd 24 生成密码。也可以做 Base64 和 URL 编解码。"
+      }
     },
     {
       img: "bang.png",
       tag: "Web shortcuts",
+      tagZh: "网页快捷词",
       en: {
-        t: "Web search shortcuts",
-        d: "gh magpie searches GitHub, g … Google, bd … Baidu. The prefixes can be edited in settings, and you can add your own, for example fy for a translator.",
+        t: "Shortcuts for website search",
+        d: "Type gh magpie to search GitHub, g followed by a query for Google, or bd for Baidu. Edit the prefixes in Settings or add your own, such as fy for a translation site."
       },
       zh: {
-        t: "直达网站搜索",
-        d: "gh magpie 去 GitHub 搜，g … 走 Google，bd … 走百度。前缀可以在设置里改，也可以自己添，比如配一个 fy 直通翻译。",
-      },
+        t: "网站搜索快捷词",
+        d: "输入 gh magpie 在 GitHub 上搜，g 加关键词搜 Google，bd 加关键词搜百度。前缀可以在设置中修改或新增，比如给翻译网站设一个 fy。"
+      }
     },
     {
       img: "emoji.png",
       tag: "Emoji",
+      tagZh: "表情",
       en: {
-        t: "Emoji search",
-        d: "Type : and a keyword, such as :fire or :火. Click an emoji or press Enter to copy it.",
+        t: "Find emoji",
+        d: "Type a colon and a keyword, such as :fire or :火. Click a result or press Enter to copy it."
       },
       zh: {
-        t: "找表情",
-        d: "输入 : 加关键词，比如 :fire 或 :火，点一下或回车即复制。",
-      },
-    },
+        t: "查找表情",
+        d: "输入冒号加关键词，例如 :fire 或 :火。点击结果或按回车复制。"
+      }
+    }
   ],
   g4: [
     {
       img: "recall.png",
       tag: "From long ago",
+      tagZh: "旧收藏",
       en: {
-        t: "What you kept and forgot",
-        d: "A search only finds what you remember having. With nothing typed, a bookmark and a starred repo you kept long ago come up, different ones each day: one kept on this date in an earlier year, or one kept months ago that you have not opened from magpie. Turn it on in Settings → General; retire any of them with one key.",
+        t: "Revisit older bookmarks and stars",
+        d: "Enable this in Settings → General. When the box is empty, the palette suggests a different older bookmark and starred repo each day. It favors items from this date in a past year, then older items you haven't opened through magpie. Use the action menu to dismiss an item."
       },
       zh: {
-        t: "存过又忘了的，它替你记着",
-        d: "搜索只找得到你还记得的东西。搜索框空着时，列表里是很久以前收藏的书签和 star 的仓库，每天换：几年前的今天收藏的，或者几个月前存下、还没从 magpie 打开过的。在设置 → 通用里打开；不想再看到的按一下就不再出现。",
-      },
+        t: "回看以前的收藏",
+        d: "在「设置 → 通用」开启后，空搜索框每天会推荐不同的旧书签和已加星仓库。优先选往年同一天收藏的内容，其次选几个月前收藏、还没从 magpie 打开过的内容。可以从操作菜单移除某条推荐。"
+      }
     },
     {
       img: "workspace.png",
       tag: "Workspaces",
+      tagZh: "工作现场",
       en: {
-        t: "One name opens the whole job",
-        d: "Keep the files, pages, apps and repos you open together under one name. Type it, press Enter, and they all open. Anything that has gone missing is named, and the rest still opens.",
+        t: "Open a workspace",
+        d: "Group the files, pages, apps and repos you use together. Type the workspace name and press Enter. magpie reports missing items and opens the rest."
       },
       zh: {
-        t: "一个名字，打开一整套",
-        d: "把常一起打开的文件、网页、应用和仓库存成一组，起个名字。输入名字按回车，全部打开；哪个找不到了会告诉你，其余照常打开。",
-      },
+        t: "一起打开工作现场中的项目",
+        d: "把经常一起用的文件、网页、应用和仓库放进同一个工作现场。输入工作现场的名称并按回车即可打开。找不到的项目会单独提示，其余照常打开。"
+      }
     },
     {
       id: "scripts",
       tag: "Script commands",
+      tagZh: "脚本命令",
       code: [
         "# @raycast.title Translate",
         "# @raycast.mode compact",
         "# @raycast.argument1 { \"type\": \"text\", \"placeholder\": \"text\" }",
         "# @magpie.keyword tr",
-        "$ tr 你好",
+        "$ tr 你好"
       ],
       en: {
-        t: "Your scripts as commands",
-        d: "Drop a script into the scripts folder and name it in a comment at the top. It becomes a command in the box, with arguments typed after its keyword. The header is Raycast's script-command format, so scripts written for Raycast work as they are.",
+        t: "Run your own scripts",
+        d: "Put a script in the scripts folder with a Raycast script-command header. The title becomes a command in the palette. Type any arguments after the keyword. Existing Raycast scripts use the same header format."
       },
       zh: {
-        t: "自己的脚本，变成命令",
-        d: "把脚本放进脚本文件夹，在开头的注释里写上名字，它就成了搜索框里的命令，参数跟在触发词后面输入。格式和 Raycast 的脚本命令一样，为 Raycast 写的脚本直接能用。",
-      },
+        t: "运行自己的脚本",
+        d: "把带 Raycast 脚本命令注释的脚本放进脚本目录，脚本标题就可以在搜索框里找到。参数写在触发词后面。已有的 Raycast 脚本使用同一种注释格式。"
+      }
     },
     {
       img: "tips.png",
       tag: "Tips",
+      tagZh: "操作提示",
       en: {
-        t: "Tips on the empty box",
-        d: "When the search box is empty, a line below it shows a shortcut or a feature you may not have tried yet. It changes every few seconds.",
+        t: "Tips under the search box",
+        d: "With an empty query, the line under the box cycles through shortcuts and features every few seconds."
       },
       zh: {
-        t: "边用边学",
-        d: "搜索框空着时，下方会显示一行小提示：一个快捷键，或一个多半还没发现的功能，隔几秒换一条。",
-      },
-    },
+        t: "搜索框下的操作提示",
+        d: "搜索框为空时，下方每隔几秒换一条提示，介绍快捷键或操作方法。"
+      }
+    }
   ],
-  // Chapter 05: the index, handed to AI assistants. The visual is a terminal
-  // transcript (`code`, see site.js visualOf) rather than a screenshot: the
-  // feature is a command, and the real output of it.
   g6: [
     {
       id: "mcp",
@@ -338,133 +353,134 @@ window.FEATURES = {
         "$ claude mcp add --transport http magpie http://127.0.0.1:53928/mcp \\",
         "    --header \"Authorization: Bearer ••••••••••••••••\"",
         "$ claude mcp list",
-        "magpie: http://127.0.0.1:53928/mcp (HTTP) - ✔ Connected",
+        "magpie: http://127.0.0.1:53928/mcp (HTTP) - ✔ Connected"
       ],
       en: {
-        t: "MCP server",
-        d: "Turn it on in settings and paste one command. Claude Code, Cursor and other MCP clients then get three read-only tools: search every source with the same ranking as the palette, read a file's indexed text, and list what you opened recently. It listens on localhost only, requires a token, and is off by default.",
+        t: "Connect an MCP client",
+        d: "Enable MCP in Settings, then copy the command for Claude Code. Three read-only tools search with the palette's ranking, read a file's indexed text, or list recent items. The server is off by default. It listens on localhost and requires a token."
       },
       zh: {
-        t: "MCP 服务",
-        d: "在设置里打开 MCP 服务，粘贴一条命令即可。之后 Claude Code、Cursor 等工具可以搜索 magpie 的全部内容、读取文件的文本、查看最近打开的记录，只读不写。服务只监听本机，需要密钥，默认关闭。",
-      },
-    },
+        t: "连接 MCP 客户端",
+        d: "在设置里开启 MCP，再复制 Claude Code 的连接命令。服务提供三个只读工具，可按搜索窗口的排序查找、读取文件的已索引文本，或查看最近打开的项目。服务默认关闭，只监听本机，需要令牌。"
+      }
+    }
   ],
-  // Chapter 06: everything that doesn't need a screenshot to explain.
   rest: {
     en: [
-      ["Keywords and meaning together", "Exact-word matches and matches by meaning are ranked together, so the best of both come first. Long files are indexed in chunks, which means a sentence on page 100 can still be found."],
-      ["Ranking that adapts", "Results you open move up over time. The counts are kept locally, fade with time, and never outrank a better match."],
-      ["Every row has a copy", "<kbd>Ctrl+C</kbd> copies what the row refers to: a path, a URL, or the text of a clip. <kbd>Ctrl+Shift+C</kbd> copies the file itself, ready to paste as an attachment."],
-      ["Text tools for the clipboard", "Type <code>json</code> by itself and the JSON you just copied comes back formatted. <code>upper</code>, <code>lower</code>, <code>slug</code>, <code>lines</code> and <code>count</code> work the same way. Enter puts the result back on the clipboard."],
-      ["Filters for file search", "<code>ext:pdf</code>, <code>>10mb</code>, <code>7d</code>, <code>in:projects</code>. They combine with keywords: <code>invoice ext:pdf 30d</code>."],
-      ["Quick notes", "<code>note buy milk</code> appends a timestamped line to a Markdown file of your choice. Enter saves it, says so, and closes the window. <code>note</code> alone lists the newest ones; Enter copies one."],
-      ["Search the selected text", "Select text in any app and press <kbd>Ctrl+Alt+Space</kbd> (<kbd>Option+Shift+Space</kbd> on a Mac). magpie opens with that text as the query. On a Mac, allow magpie under Privacy &amp; Security → Accessibility first."],
-      ["Works over full-screen apps", "On a Mac the window opens on the current Space, including over a full-screen browser or terminal. It lives in the menu bar and has no Dock icon."],
-      ["Command line and Wayland", "<code>magpie --toggle</code>, <code>--source clips</code> and <code>--query …</code> reach the running copy, so any key or script can open it. On sway and Hyprland magpie binds its key itself; on niri, GNOME and KDE, Settings shows the command to bind."],
-      ["Recent opens on the empty box", "When enabled, each tab lists what you recently opened from it, so a file from a minute ago is two keystrokes away. Local also lists files in your folders that are new or changed this week, opened or not."],
-      ["Git worktrees indexed once", "If several worktrees of one project sit inside an indexed folder, their files are read once rather than once per worktree."],
-      ["Limited CPU use", "Indexing uses at most four CPU threads per model. You can choose 1, 2, 8 or all cores, and the change applies immediately."],
-      ["Changes picked up in seconds", "A file watcher reports changed files and only those are re-read. A full scan also runs on a schedule you set, to catch anything missed."],
-      ["Memory used only when needed", "The first start asks before downloading anything, and semantic search can stay off: then neither the text nor the image model loads, and videos are not decoded. When it is on, a pause frees the models' memory for a game or another heavy program. The image model loads only after an image, a video or a copied image has been indexed."],
-      ["Jump to a tab", "<kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd> (<kbd>⌘</kbd> on a Mac) switch tabs in the order shown. You can change the key to Alt or turn it off in settings."],
-      ["Hide on click-out", "Clicking another window hides magpie. This is on by default on a Mac. On Windows and Linux it is off by default, so files can still be dragged in, and it can be turned on in settings."],
-      ["App icons", "Apps are shown with the icon your OS uses for them. In the preview, a video shows its shots, or a single frame until it has been indexed."],
-      ["Launch at login", "A switch in settings. At login magpie starts in the tray and opens when you press the hotkey."],
-      ["Action menu", "<kbd>Ctrl+K</kbd> (<kbd>⌘K</kbd> on a Mac) lists what you can do with a result: open it, show it in its folder, copy the path or the file, run an app as administrator, copy a clone command or a Markdown link, pin a clip, or end a process."],
-      ["Edit in your own app", "<kbd>Ctrl+E</kbd> (<kbd>⌘E</kbd> on a Mac) opens a file in the app you picked for its type, Photoshop for images say. Other types use the system's own way to edit."],
-      ["JSON, hashes, JWT, QR codes", "<code>json</code> keeps key order, <code>json min</code> puts it on one line and <code>json sort</code> sorts the keys; invalid JSON reports where it breaks. There is also <code>sha256</code>, <code>jwt</code> (decoded locally, with the expiry time), <code>snake MyMacCleaner</code> → <code>my_mac_cleaner</code>, and <code>qr</code> for a QR code you can paste as an image."],
-      ["PDF to Markdown", "On a PDF, <kbd>Ctrl+K</kbd> copies or saves it as Markdown, page by page, keeping headings, lists and tables. With OCR on, scanned pages are included."],
-      ["System commands", "Lock, sleep, restart, shut down, empty the trash, toggle dark mode. <code>lock</code>, <code>锁屏</code> and <code>sp</code> all find the lock screen. Commands that could lose unsaved work need a second Enter."],
-      ["System settings, one step away", "<code>wifi</code>, <code>bluetooth</code>, <code>display</code>, <code>sound</code>, <code>uninstall</code>, <code>printer</code> and a dozen more, in English or Chinese, open that page of the system settings. <code>uninstall</code> is Windows only; on a Mac only the panes that exist are offered."],
-      ["Type a path, go there", "<code>D:\\Projects</code>, <code>~/Downloads</code> or <code>%APPDATA%</code> opens the folder; a file is shown in its folder, never run. Only a path that exists takes over the box."],
-      ["Volume", "<code>vol</code> shows it, <code>vol 40</code> sets it, <code>vol +10</code> steps it, <code>mute</code> and <code>unmute</code> do what they say. Nothing changes until you press Enter."],
-      ["End a process", "<code>kill chrome</code> lists running processes with that name and their memory use. Press Enter twice to end one. <code>top</code> lists what uses the most memory and <code>cpu</code> the most CPU, with a total for every process of the same name. magpie itself and system processes are never listed."],
-      ["Text in a copied image", "Take a screenshot, type <code>ocr</code>, and the text on it comes back ready to copy. It uses the OCR engine, so turn that on in settings first."],
-      ["Who is on port 3000", "<code>port 3000</code> or <code>kill :3000</code> lists what is listening on a port. Press Enter twice to end it."],
-      ["Open in a terminal or an editor", "<kbd>Ctrl+K</kbd> on a file opens its folder in a terminal, or the file in VS Code, Cursor, Trae, Zed or another installed editor. It can also move the file to the Recycle Bin or Trash after a second Enter."],
-      ["Newest downloads", "<code>dl</code> lists the newest files in your Downloads folder, without indexing it, and they work like any other file result. Downloads still in progress are left out."],
-      ["Chinese capitals and pinyin", "<code>大写 1234.56</code> gives 壹仟贰佰叁拾肆元伍角陆分 for invoices and contracts. <code>py 重庆</code> gives chóng qìng, with tones."],
-      ["Chinese calendar, offline", "<code>农历</code> shows today in the lunar calendar, with festivals and the solar term. <code>农历 八月十五</code> or <code>农历 中秋</code> gives the Gregorian date and the days left; <code>节气</code> names the next solar term. 1900 to 2100, no network."],
-      ["Solar term reminders", "On the first day of each of the 24 solar terms, after 9 am, a notification brings a couplet of classical verse for it, a different one each year, and all day it takes turns with the tips under the search box. On by default in Chinese; a switch in settings."],
-      ["Timers", "<code>timer 25m standup</code> starts a countdown, and a notification comes when it ends. <code>timer</code> alone lists the running ones."],
-      ["Read a QR code, compare two copies", "With an image on the clipboard, <code>qr</code> reads the code in it. <code>diff</code> shows how the last two texts you copied differ."],
-      ["System, chance and escapes", "<code>sys</code> shows CPU, memory and free disk space. <code>random 1 100</code>, <code>pick</code>, <code>dice</code> and <code>coin</code> decide for you. <code>半角</code>, <code>全角</code>, <code>unicode</code> and <code>html</code> convert text."],
-      ["Local IP and symbols","<code>ip</code> shows your address on the local network, offline. <code>:arrow</code>, <code>:乘</code> and <code>:rmb</code> find symbols such as →, × and ¥; <code>:sym</code> lists them all."],      ["Time zones, offline", "<code>tokyo time</code> or <code>3pm pst to beijing</code>, with daylight saving time handled. <code>tokyo</code> alone is still a normal search."],
-      ["Homebrew on a Mac", "<code>brew install --cask newdee/tap/magpie</code>. Homebrew 6 wants the tap trusted first, once: <code>brew tap newdee/tap</code>, then <code>brew trust --tap newdee/tap</code>. Homebrew's own catalogue has a different app also called <code>magpie</code>: to upgrade, write the full name, <code>brew upgrade newdee/tap/magpie</code>, or use <code>brew upgrade --greedy</code>; a bare <code>brew upgrade magpie</code> swaps in the other one. The cask is updated for every release after the build has been installed on a real Mac."],
-      ["Update checks", "magpie checks at launch and once a day. A new version puts a red dot on the tray icon and on the About page in settings; installing it is up to you."],
-      ["English and 简体中文", "The whole interface is translated, including the tray menu. It follows the system language and can be changed in settings."],
-      ["Scanned PDFs", "A separate switch runs OCR on PDF pages that have no text layer. It is off by default because large scans take a while."],
-      ["Open in the browser", "<kbd>Ctrl+Enter</kbd> sends the query to your default browser: a URL opens directly, anything else becomes a web search. In the Web tab a faint hint after the query shows the shortcut."],
-      ["Settings in pages", "General, Local Files, Web, GitHub Stars, Clipboard and About each have a page, and settings open on the page for the current tab. The Web page lists the browsers that were found."],
-      ["Multiple displays", "The window opens on the display the pointer is on."],
-      ["Portable settings", "Export all settings to one JSON file and import it on another machine. The GitHub token is not exported."],
-      ["Model downloads behind a firewall", "Switch to hf-mirror.com with one click. If neither Hugging Face nor the mirror is reachable, magpie downloads from its own GitHub releases."],
+      ["Keyword and semantic search","magpie ranks keyword matches alongside matches by meaning. Long documents are indexed in passages, so a query can match text deep inside a file."],
+      ["Ranking based on use","Frequently and recently opened items get a small boost. The local usage records decay over time, and match quality still comes first."],
+      ["Copy from a result","<kbd>Ctrl+C</kbd> copies the path, URL or clip text. <kbd>Ctrl+Shift+C</kbd> copies the file so you can paste it as an attachment."],
+      ["Format clipboard text","Type <code>json</code> to format the JSON on your clipboard. <code>upper</code>, <code>lower</code>, <code>slug</code>, <code>lines</code> and <code>count</code> also use copied text. Press Enter to copy the result."],
+      ["Filter file results","Filter by extension (<code>ext:pdf</code>), size (<code>&gt;10mb</code>), age (<code>7d</code>) or folder (<code>in:projects</code>). Combine filters with a keyword, as in <code>invoice ext:pdf 30d</code>."],
+      ["Append a note","<code>note buy milk</code> adds a timestamped line to a Markdown file you choose. Press Enter to save. magpie shows the file location before closing. In Local’s All scope, <code>note</code> alone lists the latest 20 notes. Press Enter to copy one."],
+      ["Search selected text","Select text and press <kbd>Ctrl+Alt+Space</kbd> (<kbd>Option+Shift+Space</kbd> on macOS) to open magpie with that text. On macOS, allow magpie under Privacy &amp; Security → Accessibility."],
+      ["Full-screen support on macOS","The palette opens on the current Space, even over a full-screen app. magpie stays in the menu bar without a Dock icon."],
+      ["Command line and Wayland","<code>magpie --toggle</code>, <code>--source clips</code> and <code>--query …</code> control the running instance from a shortcut or script. magpie binds the shortcut on sway and Hyprland. On niri, GNOME and KDE, Settings shows what to bind."],
+      ["Recently opened and changed files","If enabled, each tab lists what you've opened from it when the query is empty. Local also shows indexed files created or modified this week, including ones you haven't opened through magpie."],
+      ["Git worktree indexing","If a checkout is already indexed, magpie can skip its linked worktrees in the indexed folders."],
+      ["Indexing threads","Each model uses up to four CPU threads by default. You can choose 1, 2, 4, 8 or all cores. The setting applies immediately."],
+      ["Refresh after file changes","A watcher reports changes so magpie can reread the affected paths within seconds. A periodic full scan checks for anything missed, at the interval you set."],
+      ["Optional model downloads","On first launch, magpie asks before downloading models. Keyword search works with semantic search off, and videos are listed by name. Pause the models to free memory. The image model loads when the index contains an image, video or copied image."],
+      ["Switch tabs by number","<kbd>Ctrl+1</kbd> through <kbd>Ctrl+9</kbd> (<kbd>⌘</kbd> on macOS) follow the tab order. In Settings you can use Alt instead or disable the shortcuts."],
+      ["Hide when focus moves away","On macOS the palette hides when you click another window. Windows and Linux keep it visible by default so you can drag files in. The behavior is configurable."],
+      ["App icons and video previews","Apps use their OS icons. Video previews show indexed shots, or a single frame while shot indexing is pending if ffmpeg is installed."],
+      ["Start at login","Enable launch at login in Settings. magpie starts in the tray and opens with the summon shortcut."],
+      ["Result actions","<kbd>Ctrl+K</kbd> (<kbd>⌘K</kbd> on macOS) opens actions for the result. Reveal a file, copy a path or file, run an app as administrator on Windows, copy a clone command or Markdown link, pin a clip, or end a process."],
+      ["Choose an editor","<kbd>Ctrl+E</kbd> (<kbd>⌘E</kbd> on macOS) uses the app you choose for that file type, such as Photoshop for images. Other types use the system edit action."],
+      ["JSON, hashes, JWT and QR codes","<code>json</code> keeps key order, <code>json min</code> compacts and <code>json sort</code> sorts keys. Parse errors show where they occur. Try <code>sha256</code>, <code>jwt</code> for local decoding and expiry, <code>snake MyMacCleaner</code> → <code>my_mac_cleaner</code>, or <code>qr</code> to make a copyable image."],
+      ["Convert PDFs to Markdown","On a PDF result, use <kbd>Ctrl+K</kbd> to copy or save Markdown. It converts pages in order and includes headings, lists and tables. With OCR enabled, it reads scanned pages too."],
+      ["System actions","Lock or sleep your computer, restart, shut down, empty the trash or switch dark mode. <code>lock</code>, <code>锁屏</code> and <code>sp</code> find lock screen. Restart, shutdown and emptying the trash require a second Enter."],
+      ["Open a system settings page","Search in English or Chinese for pages such as <code>wifi</code>, <code>bluetooth</code>, <code>display</code>, <code>sound</code>, <code>uninstall</code> or <code>printer</code>. Uninstall is Windows-only. macOS lists the panes available on your system."],
+      ["Open a path","Type an existing path such as <code>D:\\Projects</code>, <code>~/Downloads</code> or <code>%APPDATA%</code>. Enter opens a folder or reveals a file in its folder."],
+      ["Adjust output volume","<code>vol</code> shows the level, <code>vol 40</code> sets it to 40%, and <code>vol +10</code> increases it. <code>mute</code> and <code>unmute</code> are also available. Press Enter to apply."],
+      ["Find and end processes","<code>kill chrome</code> finds named processes and shows their memory use. <code>top</code> ranks by memory and <code>cpu</code> by CPU, with totals for processes of the same name. Press Enter twice to end a process. System processes and magpie are excluded."],
+      ["Read text from a copied image","With an image on the clipboard and OCR enabled, type <code>ocr</code> to recognize its text. Press Enter to copy it."],
+      ["Find a process by port","<code>port 3000</code> or <code>kill :3000</code> lists processes listening on the port. Press Enter twice to end the selected one."],
+      ["Open in a terminal or editor","Use a file's <kbd>Ctrl+K</kbd> menu to open its folder in a terminal or the file in VS Code, Cursor, Trae, Zed or another installed editor. Moving the file to Trash or Recycle Bin requires a second Enter."],
+      ["Recent downloads","<code>dl</code> lists completed files in Downloads, including when that folder is outside the index. Standard file actions are available."],
+      ["Chinese financial numerals and pinyin","<code>大写 1234.56</code> gives 壹仟贰佰叁拾肆元伍角陆分 for invoices and contracts. <code>py 重庆</code> gives chóng qìng, including tone marks."],
+      ["Offline Chinese calendar","<code>农历</code> shows today's lunar date, festivals and solar term. <code>农历 八月十五</code> and <code>农历 中秋</code> show the Gregorian date and days remaining. <code>节气</code> shows the next solar term. Covers 1900–2100 offline."],
+      ["Solar term reminders","After 9 a.m. on the first day of each solar term, magpie sends a notification with a classical couplet that changes by year. The couplet also appears among that day's tips. Enabled by default in Chinese and adjustable in Settings."],
+      ["Countdown timers","<code>timer 25m standup</code> starts a countdown and sends a notification when time is up. Type <code>timer</code> to list active countdowns."],
+      ["Read QR codes and compare text","<code>qr</code> reads a QR code from the image on the clipboard. <code>diff</code> compares the last two copied texts line by line."],
+      ["System information, random choices and text conversions","<code>sys</code> shows CPU, memory and free disk space. Use <code>random 1 100</code>, <code>pick</code>, <code>dice</code> or <code>coin</code> for random choices. <code>半角</code>, <code>全角</code>, <code>unicode</code> and <code>html</code> convert text."],
+      ["Local IP and symbol lookup","<code>ip</code> shows the local network address offline. <code>:arrow</code>, <code>:乘</code> and <code>:rmb</code> find →, × and ¥. <code>:sym</code> lists all symbols."],
+      ["Offline time zone conversion","Try <code>tokyo time</code> or <code>3pm pst to beijing</code>. The conversion accounts for daylight saving. A query like <code>tokyo</code> remains a regular search."],
+      ["Install with Homebrew","On Homebrew 6, first run <code>brew tap newdee/tap</code> and <code>brew trust --tap newdee/tap</code>, then install with <code>brew install --cask newdee/tap/magpie</code>. For upgrades, use <code>brew upgrade newdee/tap/magpie</code> or <code>brew upgrade --greedy</code>. The short name <code>magpie</code> resolves to a different app. Each release is installed on a Mac before the cask is updated."],
+      ["Update checks","magpie checks at startup and once a day while running. A red dot on the tray icon and About page indicates an available release. You choose when to install it."],
+      ["English and Simplified Chinese","The palette and tray menu follow the system language by default. You can choose English or Simplified Chinese in Settings."],
+      ["OCR for scanned PDFs","Enable the separate Scanned PDFs setting to recognize pages without a text layer. It defaults to off because large scans take time to process."],
+      ["Open a query in the browser","<kbd>Ctrl+Enter</kbd> passes your input to the default browser. A URL opens directly, and other text becomes a web search. Web shows a shortcut hint after the query."],
+      ["Settings pages","Settings opens to the current tab's page. Pages include General, Local Files, Web, GitHub Stars, Clipboard and About. Web lists the detected browsers."],
+      ["Multiple displays","The palette opens on the display under the pointer."],
+      ["Export and import settings","Export settings to a JSON file and import it on another machine. The export excludes the GitHub token."],
+      ["Model download sources","Switch to hf-mirror.com in Settings. If Hugging Face and its mirror are unreachable, magpie downloads the models from its GitHub releases."],
     ],
     zh: [
-      ["字面和意思，两头都顾", "既找和输入一字不差的词，也找意思相近的内容，再把两边最好的结果排在前面。长文件分段读取，第 100 页的一句话也漏不掉。"],
-      ["越用越顺手", "常打开的结果会慢慢往前挪。这些记录只存在本机，时间一长会自然淡化，也不会压过更匹配的结果。"],
-      ["每一行都能复制", "<kbd>Ctrl+C</kbd> 复制这一行对应的路径、网址或文字；<kbd>Ctrl+Shift+C</kbd> 复制文件本身，粘贴出去就是附件。"],
-      ["复制的文字，顺手整理", "单独输入 <code>json</code>，刚复制的 JSON 立刻排好版。<code>upper</code>、<code>lower</code>、<code>slug</code>、<code>lines</code>、<code>count</code> 如法炮制，回车把结果放回剪贴板。"],
-      ["搜文件时圈定范围", "<code>ext:pdf</code>、<code>>10mb</code>、<code>7d</code>、<code>in:projects</code> 可以和关键词混着用，<code>发票 ext:pdf 30d</code> 就是字面意思。"],
-      ["随手记一笔", "<code>note 明天回邮件</code> 会把这一行连同时间写进指定的 Markdown 文件，回车即存，提示「已记下」后窗口收起。只输入 <code>note</code> 列出最近记下的，回车复制。"],
-      ["划词搜索", "在任何应用里选中文字，按 <kbd>Ctrl+Alt+Space</kbd>（Mac 上是 <kbd>Option+Shift+Space</kbd>），magpie 带着这段文字弹出来。Mac 上要先在 隐私与安全性 → 辅助功能 里允许 magpie。"],
-      ["全屏应用上照样弹出", "Mac 上它会出现在当前所在的桌面，全屏的浏览器、终端也不例外。常驻菜单栏，不占 Dock。"],
-      ["命令行与 Wayland", "<code>magpie --toggle</code>、<code>--source clips</code>、<code>--query …</code> 会交给正在运行的 magpie，任何快捷键或脚本都能唤出它。在 sway 和 Hyprland 上 magpie 自己绑定快捷键；在 niri、GNOME、KDE 上，设置里会给出要绑定的命令。"],
-      ["空搜索框显示最近打开", "开启后，每个标签页都会列出最近从这里打开过的内容。一分钟前的文件，两下按键就回来了。本地文件页还会列出文件夹里这一周新增或改过的文件，打没打开过都在。"],
-      ["git worktree 不重复收录", "同一个项目在索引目录里开了好几个 worktree，文件只读一遍，不会一式多份。"],
-      ["不跟你抢电脑", "建索引时每个模型最多用 4 个 CPU 线程，也可以改成 1、2、8 个或全部核心，改完立即生效。"],
-      ["新文件几秒内可搜", "文件夹有监听，哪里改了就只重读哪里；另有定期的全面检查兜底，查漏补缺。"],
-      ["用不着的模型不占内存", "第一次启动会先问你，同意之前什么都不下载；语义搜索也可以一直不开，那样文字模型和识图模型都不加载，视频也不拆镜头。开着的时候，打游戏或跑大程序前可以暂停它，把内存让出来。识图模型只在索引过图片、视频或复制过图片之后才加载。"],
-      ["数字键直达标签页", "<kbd>Ctrl+1</kbd> 到 <kbd>Ctrl+9</kbd>（Mac 上是 <kbd>⌘</kbd>）按标签栏顺序直接跳转，也可以在设置里改成 Alt 或关掉。"],
-      ["点别处就收起", "点到别的窗口，magpie 随即隐去。Mac 上默认开启；Windows 和 Linux 默认关闭，方便从别的窗口往里拖文件，需要时可以打开。"],
-      ["应用带着自己的图标", "应用显示系统里它自己的图标。预览面板里，视频显示各个镜头，还没处理到的先显示一帧画面。"],
-      ["开机启动", "设置里一个开关。开机后只在托盘留个图标，要用时按快捷键呼出。"],
-      ["每个结果都有操作菜单", "<kbd>Ctrl+K</kbd>（Mac 上是 <kbd>⌘K</kbd>）列出结果能做的事：打开、在文件夹中显示、复制路径或文件、以管理员身份运行、复制 clone 命令或 Markdown 链接、钉住剪贴内容、结束进程。"],
-      ["用自己的软件编辑", "<kbd>Ctrl+E</kbd>（Mac 上是 <kbd>⌘E</kbd>）用你为这类文件选定的软件打开，比如图片用 Photoshop；其他类型用系统自带的编辑方式。"],
-      ["JSON、哈希、JWT、二维码", "<code>json</code> 保留键的原有顺序，<code>json min</code> 压成一行，<code>json sort</code> 按键排序，写错了会指出错在哪。另有 <code>sha256</code>、<code>jwt</code>（本机解码，显示过期时间）、<code>snake MyMacCleaner</code> → <code>my_mac_cleaner</code>，以及可以粘贴成图片的 <code>qr</code> 二维码。"],
-      ["PDF 转 Markdown", "在 PDF 上按 <kbd>Ctrl+K</kbd>，复制或保存为 Markdown：逐页按顺序，标题、列表、表格原样保留。开启 OCR 时，扫描页也能读出来。"],
-      ["系统命令", "锁屏、睡眠、重启、关机、清空废纸篓、切换深色模式。<code>lock</code>、<code>锁屏</code>、<code>sp</code> 都能找到锁屏；可能丢数据的操作要按两次回车，免得手快误触。"],
-      ["系统设置一步直达", "<code>wifi</code>、<code>蓝牙</code>、<code>显示</code>、<code>声音</code>、<code>卸载</code>、<code>打印机</code> 等十几项，中英文都认，直接打开系统设置里对应的那一页。<code>卸载</code> 只在 Windows 上有；Mac 上只列本机确实有的面板。"],
-      ["输入路径直接去", "<code>D:\\Projects</code>、<code>~/Downloads</code>、<code>%APPDATA%</code> 回车打开文件夹；是文件就在文件夹里把它标出来，不会运行它。只有真实存在的路径才会占用顶行。"],
-      ["调音量", "<code>vol</code> 看当前音量，<code>vol 40</code> 设成 40%，<code>vol +10</code> 调大一档，<code>静音</code>、<code>取消静音</code> 顾名思义。不按回车什么都不变。"],
-      ["结束卡死的进程", "<code>kill chrome</code> 按名字列出正在运行的进程和内存占用，按两次回车结束。<code>top</code> 列出最占内存的进程，<code>cpu</code> 列出最占 CPU 的，同名进程还会算出总和。magpie 自己和系统进程不在其列。"],
-      ["截图取字", "截个图，输入 <code>ocr</code>，图上的字就出来了，回车复制。用的是 OCR 引擎，要先在设置里打开。"],
-      ["谁占了 3000 端口", "<code>port 3000</code> 或 <code>kill :3000</code> 列出正在监听这个端口的进程，按两次回车结束。"],
-      ["在终端或编辑器里打开", "在文件上按 <kbd>Ctrl+K</kbd>，可以在终端里打开它所在的文件夹，或者用 VS Code、Cursor、Trae、Zed 等已安装的编辑器打开；也能把文件移到回收站，按两次回车确认。"],
-      ["最近下载", "<code>dl</code> 列出「下载」文件夹里最新的文件，不用建索引，用起来和其他文件结果一样。还没下完的不会列出来。"],
-      ["金额大写和拼音", "<code>大写 1234.56</code> 得到「壹仟贰佰叁拾肆元伍角陆分」，报销、写合同正用得上。<code>py 重庆</code> 得到 chóng qìng，带声调。"],
-      ["农历，离线可查", "<code>农历</code> 看今天的农历，附带节日和节气。<code>农历 八月十五</code>、<code>农历 中秋</code> 查是公历哪天、还有几天；<code>节气</code> 看下一个节气。覆盖 1900 到 2100 年，不用联网。"],
-      ["节气提醒", "二十四节气交节当天，上午 9 点后弹一条通知，配一联应节的古诗，每年换一联；当天搜索框下的小贴士里也会轮流出现这联诗。中文界面默认开启，设置里一个开关。"],
-      ["倒计时", "<code>timer 25m 开会</code> 开始倒计时，时间一到就弹出通知。单独输入 <code>timer</code> 看看还剩多少。"],
-      ["识别二维码，对比两次复制", "剪贴板里是图片时，<code>qr</code> 读出图中的二维码。<code>diff</code> 逐行显示最近两次复制的文字差在哪里。"],
-      ["系统、随机和转义", "<code>sys</code> 看 CPU、内存和磁盘剩余空间。<code>random 1 100</code>、<code>pick</code>、<code>dice</code>、<code>coin</code> 帮你拿主意。<code>半角</code>、<code>全角</code>、<code>unicode</code>、<code>html</code> 转换文字。"],
-      ["本机 IP 和特殊符号","<code>ip</code> 显示本机的局域网地址，不联网也行。<code>:arrow</code>、<code>:乘</code>、<code>:rmb</code> 能找到 →、×、¥ 这类符号，<code>:sym</code> 列出全部。"],      ["时区换算，离线可用", "<code>东京时间</code> 或 <code>3pm pst to beijing</code>，夏令时自动计算。单独输入 <code>tokyo</code> 仍按普通搜索处理。"],
-      ["Mac 上用 Homebrew 安装", "<code>brew install --cask newdee/tap/magpie</code>。Homebrew 6 起要先信任这个源，只需一次：先 <code>brew tap newdee/tap</code>，再 <code>brew trust --tap newdee/tap</code>。Homebrew 官方仓库里另有一个也叫 <code>magpie</code> 的软件：升级请写全名 <code>brew upgrade newdee/tap/magpie</code>，或用 <code>brew upgrade --greedy</code>；只写 <code>brew upgrade magpie</code> 会换成那个软件。每次发版 cask 都会跟进，且先在真机 Mac 上装过一遍再提交。"],
-      ["自动检查更新", "启动时和之后每天各检查一次。有新版本时托盘图标和设置里的「关于」页签上都会出现红点，装不装、何时装由你定。"],
-      ["English 和简体中文", "整个界面连托盘菜单都已翻译，默认跟随系统语言，设置里可以切换。"],
-      ["扫描版 PDF", "单独一个开关，专门读取没有文字层、只是图片的 PDF 页面。默认关闭，大部头的扫描件比较费时。"],
-      ["直接交给浏览器", "<kbd>Ctrl+Enter</kbd> 把输入内容交给默认浏览器：网址直接打开，其他内容变成网页搜索。在 Web 标签页里，输入的文字后面会有一行浅灰色提示。"],
-      ["设置分页", "通用、本地文件、Web、GitHub Stars、剪贴板、关于，各占一页；打开设置时直接落在当前标签页对应的那一页。Web 页还列出了已发现的浏览器。"],
-      ["多显示器", "鼠标在哪块屏幕上，magpie 就在哪块屏幕上出现。"],
-      ["设置随身带", "全部设置可以导出成一个 JSON 文件，换台电脑导入即可。GitHub token 不会随之导出。"],
-      ["模型下载，不怕网络卡脖子", "一键切到 hf-mirror.com。Hugging Face 和镜像都连不上时，改从 magpie 自己的 GitHub 发布页下载。"],
+      ["关键词和语义搜索","关键词和语义匹配结果一起排序。长文档按段建立索引，可以搜到正文深处的句子。"],
+      ["按打开记录调整排序","常打开或最近打开的结果会获得少量加权。记录保存在本机，权重随时间降低，匹配程度仍是主要依据。"],
+      ["复制搜索结果","<kbd>Ctrl+C</kbd> 复制路径、网址或剪贴文字。<kbd>Ctrl+Shift+C</kbd> 复制文件本身，可以当附件粘贴。"],
+      ["处理剪贴板文字","单独输入 <code>json</code> 可以格式化刚复制的 JSON。<code>upper</code>、<code>lower</code>、<code>slug</code>、<code>lines</code> 和 <code>count</code> 也支持剪贴板输入，按回车复制结果。"],
+      ["筛选文件结果","支持扩展名（<code>ext:pdf</code>）、大小（<code>&gt;10mb</code>）、修改时间（<code>7d</code>）和目录（<code>in:projects</code>）。例如 <code>发票 ext:pdf 30d</code> 查近 30 天改过的 PDF 发票。"],
+      ["追加笔记","输入 <code>note 明天回邮件</code> 后按回车，会把一行带时间的笔记写入指定 Markdown 文件，显示保存位置后收起窗口。在「本地」页的「全部」范围单独输入 <code>note</code>，可查看最新 20 条，选中后按回车复制。"],
+      ["划词搜索","在应用里选中文字后按 <kbd>Ctrl+Alt+Space</kbd>（macOS 为 <kbd>Option+Shift+Space</kbd>），magpie 会用选中的文字搜索。macOS 需要先在「隐私与安全性 → 辅助功能」授权。"],
+      ["macOS 全屏支持","搜索窗口出现在当前 Space，包括全屏的浏览器或终端。magpie 常驻菜单栏，不显示 Dock 图标。"],
+      ["命令行和 Wayland","<code>magpie --toggle</code>、<code>--source clips</code> 和 <code>--query …</code> 可以从快捷键或脚本控制正在运行的窗口。sway 和 Hyprland 上会自动绑定。niri、GNOME 和 KDE 上可在设置里查看绑定命令。"],
+      ["最近打开和修改的文件","开启后，搜索框为空时各标签页会列出从该页打开过的内容。「本地」还会列出本周新增或修改的已索引文件，包括没从 magpie 打开过的文件。"],
+      ["Git worktree 索引","主检出目录已索引时，magpie 可以跳过索引范围内的关联 worktree。"],
+      ["索引线程数","每个模型默认最多用 4 个 CPU 线程。可设为 1、2、4、8 或所有核心，即时生效。"],
+      ["文件变动后更新索引","目录监听器会报告变化，magpie 在几秒内重读受影响的路径。定期全量扫描负责同步遗漏的变化，间隔可调。"],
+      ["按需下载和加载模型","首次启动时会询问是否开启语义搜索，确认后才下载模型。关闭时可用关键词搜索，视频按文件名列出。模型可暂停以释放内存。索引中有图片、视频或剪贴板图片时才会加载图片模型。"],
+      ["数字键切换标签页","<kbd>Ctrl+1</kbd> 到 <kbd>Ctrl+9</kbd>（macOS 为 <kbd>⌘</kbd>）按标签栏顺序跳转。设置里可改用 Alt，也可以关闭。"],
+      ["失焦时隐藏窗口","macOS 默认在点击其他窗口后收起。Windows 和 Linux 默认保持打开，方便把文件拖进来。可在设置中切换。"],
+      ["应用图标和视频预览","应用显示系统里的原有图标。视频预览会显示已索引的镜头。镜头索引尚未完成时，如果已安装 ffmpeg，会显示一帧画面。"],
+      ["登录时启动","在设置里开启后，magpie 登录时在托盘启动。需要时按快捷键打开窗口。"],
+      ["结果操作菜单","按 <kbd>Ctrl+K</kbd>（macOS 为 <kbd>⌘K</kbd>）可打开结果的操作菜单，例如定位文件、复制路径或文件、在 Windows 上以管理员身份运行、复制 clone 命令或 Markdown 链接、置顶剪贴项、结束进程。"],
+      ["为文件类型选择编辑器","<kbd>Ctrl+E</kbd>（macOS 为 <kbd>⌘E</kbd>）用为该文件类型指定的应用打开，例如用 Photoshop 编辑图片。未设置的类型使用系统默认编辑方式。"],
+      ["JSON、哈希、JWT 和二维码","<code>json</code> 格式化并保留键顺序，<code>json min</code> 压成一行，<code>json sort</code> 按键排序。解析失败时会指出位置。还可用 <code>sha256</code>、<code>jwt</code>（本机解码并显示到期时间）、<code>snake MyMacCleaner</code> → <code>my_mac_cleaner</code>，或用 <code>qr</code> 生成可复制的图片。"],
+      ["PDF 转 Markdown","选中 PDF 后按 <kbd>Ctrl+K</kbd>，可以复制或保存为 Markdown。转换按页进行，包含标题、列表和表格。开启 OCR 后可识别扫描页。"],
+      ["系统操作","可以锁屏、睡眠、重启、关机、清空回收站或切换深色模式。<code>lock</code>、<code>锁屏</code> 和 <code>sp</code> 都能找到锁屏。重启、关机和清空回收站需要按两次回车。"],
+      ["打开系统设置页面","用中英文名称查找 Wi-Fi、蓝牙、显示、声音、卸载、打印机等页面。卸载仅限 Windows，macOS 会列出本机有的设置面板。"],
+      ["按路径打开","输入已有路径，例如 <code>D:\\Projects</code>、<code>~/Downloads</code> 或 <code>%APPDATA%</code>。按回车打开文件夹，或在文件管理器中定位文件。"],
+      ["调整输出音量","<code>vol</code> 查看音量，<code>vol 40</code> 设为 40%，<code>vol +10</code> 调高音量，也可以输入 <code>静音</code> 和 <code>取消静音</code>。按回车生效。"],
+      ["查找和结束进程","<code>kill chrome</code> 按名称查进程和内存占用。<code>top</code> 按内存排，<code>cpu</code> 按 CPU 排，也会显示同名进程的总用量。按两次回车结束进程。列表排除 magpie 和系统进程。"],
+      ["读取剪贴板图片的文字","开启 OCR 后，复制一张图片，再输入 <code>ocr</code> 就能识别图中文字。按回车复制结果。"],
+      ["按端口查进程","<code>port 3000</code> 或 <code>kill :3000</code> 列出监听该端口的进程。按两次回车可结束选中的进程。"],
+      ["在终端或编辑器中打开","选中文件后用 <kbd>Ctrl+K</kbd> 在终端打开所在目录，或用 VS Code、Cursor、Trae、Zed 等已安装的编辑器打开文件。移到回收站需要再按一次回车。"],
+      ["最近下载","<code>dl</code> 列出最近下载完成的文件。下载目录不必加到索引，列表仍支持常用的文件操作。"],
+      ["金额大写和拼音","<code>大写 1234.56</code> 得到「壹仟贰佰叁拾肆元伍角陆分」，可用于报销或合同。<code>py 重庆</code> 得到带声调的 chóng qìng。"],
+      ["离线农历查询","<code>农历</code> 查看今天的农历日期、节日和节气。<code>农历 八月十五</code> 或 <code>农历 中秋</code> 查对应的公历日期和相隔天数。<code>节气</code> 查下一个节气。离线覆盖 1900 到 2100 年。"],
+      ["节气提醒","节气当天上午 9 点后会收到一条古诗通知，每年轮换。当天搜索框下的提示也会显示这联诗。中文界面默认开启，可在设置里调整。"],
+      ["倒计时","<code>timer 25m 开会</code> 启动倒计时，结束时发通知。单独输入 <code>timer</code> 查看运行中的计时器。"],
+      ["识别二维码和对比文字","<code>qr</code> 识别剪贴板图片里的二维码。<code>diff</code> 逐行比较最近复制的两段文字。"],
+      ["系统信息、随机选择和文本转换","<code>sys</code> 查看 CPU、内存和磁盘剩余空间。<code>random 1 100</code>、<code>pick</code>、<code>dice</code>、<code>coin</code> 用于随机选择。<code>半角</code>、<code>全角</code>、<code>unicode</code>、<code>html</code> 用来转换文本。"],
+      ["局域网地址和符号","<code>ip</code> 可以离线查看本机局域网地址。<code>:arrow</code>、<code>:乘</code>、<code>:rmb</code> 可查 →、×、¥，<code>:sym</code> 列出全部符号。"],
+      ["离线时区换算","试试 <code>东京时间</code> 或 <code>3pm pst to beijing</code>，换算会计入夏令时。单独输入 <code>tokyo</code> 仍按普通搜索处理。"],
+      ["通过 Homebrew 安装","Homebrew 6 首次使用时先运行 <code>brew tap newdee/tap</code> 和 <code>brew trust --tap newdee/tap</code>，再用 <code>brew install --cask newdee/tap/magpie</code> 安装。升级用完整名称 <code>brew upgrade newdee/tap/magpie</code>，或运行 <code>brew upgrade --greedy</code>。只写 <code>magpie</code> 会找到另一个同名应用。每次发布会先在 Mac 真机安装，再更新 cask。"],
+      ["检查更新","启动时检查，常驻期间每天检查一次。有新版本时，托盘图标和「关于」页面显示红点，可以在方便时安装。"],
+      ["英文和简体中文","搜索窗口和托盘菜单默认跟随系统语言，也可在设置里指定英文或简体中文。"],
+      ["扫描版 PDF 的文字识别","启用独立的「扫描版 PDF」选项后，可以识别没有文字层的页面。由于大文件处理较慢，这项设置默认关闭。"],
+      ["在浏览器中打开输入内容","<kbd>Ctrl+Enter</kbd> 把输入交给默认浏览器。网址会直接打开，其他文字用来搜索。「Web」页会在输入后显示快捷键提示。"],
+      ["设置页面","设置分为通用、本地文件、Web、GitHub Stars、剪贴板和关于。打开设置时直接进入当前标签页对应的页面。「Web」设置会列出已发现的浏览器。"],
+      ["多显示器","搜索窗口在鼠标所在的显示器上打开。"],
+      ["导出和导入设置","可将设置导出为一个 JSON 文件，在另一台电脑上导入。导出不包含 GitHub 令牌。"],
+      ["模型下载来源","可以在设置里切换到 hf-mirror.com。如果 Hugging Face 和镜像都不可用，magpie 会从自己的 GitHub Releases 下载模型。"],
     ],
   },
   g5: {
     en: [
-      "<b>No full-disk scanning.</b> magpie reads only the folders you add. It respects .gitignore, skips hidden files, and does not follow symlinks out of those folders. <i>Add common places</i> lists where saved things usually land (Downloads, the desktop, screenshots, and on Windows the files received in WeChat and QQ); only what you tick is added.",
-      "<b>Nothing leaves your machine.</b> The index is a single SQLite file in your user profile. The models run locally and work offline once downloaded.",
-      "<b>Queries are not logged.</b> The log records errors and model status, enough for a useful bug report. What you typed is not in it.",
-      "<b>Secrets are not stored.</b> Clips marked confidential by your password manager are never saved. Passwords and keys you copy yourself show starred, and MCP clients only get the starred form. Exported settings leave out the GitHub token.",
-      "<b>Signed and notarized.</b> macOS builds carry a Developer ID signature and Apple notarization. Updates are installed in place after their signature is verified.",
+      "<b>Selected folders.</b> magpie scans folders you add, respects .gitignore, skips hidden files and keeps symlink traversal inside the chosen folders. Add common places offers Downloads, Desktop, screenshots and, on Windows, files received in WeChat and QQ. You choose which to add.",
+      "<b>Local index and models.</b> A SQLite file in your user profile holds the index. The search models run offline after download.",
+      "<b>Local logs.</b> Logs contain errors and model status for bug reports. Search queries are excluded.",
+      "<b>Clipboard and credentials.</b> magpie skips clips marked confidential on Windows and macOS. It masks recognized passwords and keys in regular clips, including in MCP results. The GitHub token stays out of settings exports.",
+      "<b>Package and update signatures.</b> macOS builds use Developer ID signing and Apple notarization. The updater verifies the release signature before replacing the app."
     ],
     zh: [
-      "<b>不做全盘扫描。</b>只读取你添加的文件夹，遵守 .gitignore，跳过隐藏文件，也不会顺着符号链接走出文件夹。「添加常用位置」会列出东西通常存去的地方（下载、桌面、截图，Windows 上还有微信和 QQ 收到的文件），只加你勾选的。",
-      "<b>数据不出本机。</b>索引就是用户目录下的一个 SQLite 文件。模型在本机运行，下载完成后离线可用。",
-      "<b>搜索内容不入日志。</b>日志只记录错误和模型状态，提 bug 时够用；你输入过什么，日志里一个字也没有。",
-      "<b>机密不留痕。</b>密码管理器标为机密的剪贴内容一律不存；自己复制的密码、密钥打上星号显示，交给 MCP 客户端的也是打码后的样子；导出设置时也不带 GitHub token。",
-      "<b>签名、公证俱全。</b>Mac 版带开发者签名并经苹果公证，更新前先校验签名，再原地安装。",
-    ],
+      "<b>索引你选择的目录。</b>magpie 只扫描你添加的文件夹，遵守 .gitignore，跳过隐藏文件，且不会通过符号链接访问所选目录之外的位置。「添加常用位置」会提供下载、桌面、截图目录，以及 Windows 上微信和 QQ 接收文件的目录，由你勾选。",
+      "<b>本机索引和模型。</b>索引存放在用户目录的 SQLite 文件里。搜索模型下载后可离线运行。",
+      "<b>本地日志。</b>日志记录错误和模型状态，便于报告问题。搜索内容不写入日志。",
+      "<b>剪贴板和凭据。</b>Windows 和 macOS 上会跳过标为机密的剪贴内容。普通条目里的可识别密码和密钥会打码，MCP 返回的也是打码后的内容。导出设置时不包含 GitHub 令牌。",
+      "<b>安装包和更新签名。</b>macOS 版本使用 Developer ID 签名并经过 Apple 公证。更新程序先校验发布签名，再替换当前版本。"
+    ]
   },
 };

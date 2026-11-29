@@ -47,7 +47,7 @@ function renderRows(lang) {
         (f) => `
         <article class="row reveal" id="${anchorOf(f)}">
           <div class="row-copy">
-            <span class="tag">${f.tag ?? ""}</span>
+            <span class="tag">${lang === "zh" ? (f.tagZh ?? f.tag) : f.tag}</span>
             <h3>${f[lang].t}</h3>
             <p>${f[lang].d}</p>
           </div>
@@ -159,10 +159,7 @@ function apply(lang) {
   drawStarChart(); // no-op until the data lands; redraws dates on a switch
   const btn = document.getElementById("lang");
   if (btn) btn.textContent = lang === "zh" ? "English" : "中文";
-  document.title =
-    lang === "zh"
-      ? "magpie · 你存过的一切，一个快捷键找回来"
-      : "magpie · everything you saved, one keystroke away";
+  document.title = dict["page.title"];
 }
 
 // Reveal-on-scroll. The observer handles the common case; a scroll-driven

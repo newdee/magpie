@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>magpie · everything you saved, one keystroke away</title>
+    <title>magpie · Desktop search and app launcher</title>
     <meta
       name="description"
-      content="A search box you open with a hotkey: files, screenshots and videos, GitHub stars, browser bookmarks and history, and your clipboard, matched by meaning. Everything stays on your computer."
+      content="Desktop search and app launcher for files, images, videos, GitHub stars, browser bookmarks and history, and the clipboard. Indexing and search run locally."
     />
     <meta property="og:title" content="magpie" />
-    <meta property="og:description" content="Everything you saved. One keystroke." />
+    <meta property="og:description" content="Desktop search and app launcher for Windows, macOS and Linux." />
     <!-- fonts are served from this repo: a stylesheet link to fonts.googleapis.com
          blocks rendering wherever that host is unreachable, which is most of
          mainland China -->
@@ -23,7 +23,7 @@
     <header class="top">
       <a class="brand" href="#top">magpie<span class="dot">.</span></a>
       <nav>
-        <a class="nav-link" href="#tour" data-i18n="nav.tour">Tour</a>
+        <a class="nav-link" href="#tour" data-i18n="nav.tour">Features</a>
         <button id="lang" class="lang-btn" type="button">中文</button>
         <a class="btn small" href="https://github.com/newdee/magpie/releases/latest" data-i18n="nav.download">Download</a>
         <!-- the star button doubles as the repo link, so there is no separate
@@ -46,10 +46,10 @@
 
     <main id="top">
       <section class="hero">
-        <span class="eyebrow" data-i18n="hero.eyebrow">Local-first · Open source</span>
-        <h1 data-i18n="hero.title">Everything you saved.<br />One keystroke away.</h1>
+        <span class="eyebrow" data-i18n="hero.eyebrow">Local search · Open source</span>
+        <h1 data-i18n="hero.title">Desktop search with magpie</h1>
         <p class="lede" data-i18n="hero.lede">
-          A search box you open with a hotkey. It covers your files, screenshots and videos, GitHub stars, browser bookmarks and history, and your clipboard. It matches by meaning, so half a file name is usually enough. The index and the models stay on your computer and work offline.
+          Press Alt+Space to find files, screenshots, video scenes, starred GitHub repositories, browser pages and clipboard history, or to launch an app. Search by name or by what you remember about the content. Indexing and search run on your computer.
         </p>
         <div class="cta">
           <a class="btn primary" href="https://github.com/newdee/magpie/releases/latest" data-i18n="hero.download">Download</a>
@@ -69,18 +69,18 @@
       </section>
 
       <section class="stats">
-        <div><b>6</b><span data-i18n="stat.sources">sources</span></div>
-        <div><b>100%</b><span data-i18n="stat.local">on your machine</span></div>
-        <div><b>~5ms</b><span data-i18n="stat.embed">per query</span></div>
-        <div><b>3</b><span data-i18n="stat.platforms">platforms</span></div>
+        <div><b>6</b><span data-i18n="stat.sources">search sources</span></div>
+        <div><b>100%</b><span data-i18n="stat.local">local indexing</span></div>
+        <div><b>~5ms</b><span data-i18n="stat.embed">to embed a query</span></div>
+        <div><b>3</b><span data-i18n="stat.platforms">desktop platforms</span></div>
       </section>
 
       <div id="tour"></div>
       <section class="chapter" id="c1">
         <header class="chapter-head">
           <span class="num">01</span>
-          <h2 data-i18n="g1.title">What it searches</h2>
-          <p data-i18n="g1.sub">Six sources in one box. <kbd>Tab</kbd> switches between them.</p>
+          <h2 data-i18n="g1.title">Files, apps and saved items</h2>
+          <p data-i18n="g1.sub">Use <kbd>Tab</kbd> to switch between Local, Stars, Web and Clipboard.</p>
         </header>
         <div class="rows" id="g1"></div>
       </section>
@@ -88,8 +88,8 @@
       <section class="chapter" id="c2">
         <header class="chapter-head">
           <span class="num">02</span>
-          <h2 data-i18n="g2.title">It reads the contents</h2>
-          <p data-i18n="g2.sub">Besides file names, magpie looks at what is in your pictures and videos, and reads the text in them.</p>
+          <h2 data-i18n="g2.title">Search by content</h2>
+          <p data-i18n="g2.sub">Describe an image or scene, or search for text recognized by OCR.</p>
         </header>
         <div class="rows" id="g2"></div>
       </section>
@@ -97,8 +97,8 @@
       <section class="chapter" id="c3">
         <header class="chapter-head">
           <span class="num">03</span>
-          <h2 data-i18n="g3.title">Tools in the box</h2>
-          <p data-i18n="g3.sub">Some queries have an answer rather than results. <kbd>Enter</kbd> copies it.</p>
+          <h2 data-i18n="g3.title">Commands in the search box</h2>
+          <p data-i18n="g3.sub">Type a calculation or a conversion. Press <kbd>Enter</kbd> to copy the answer.</p>
         </header>
         <div class="rows" id="g3"></div>
       </section>
@@ -106,8 +106,8 @@
       <section class="chapter" id="c4">
         <header class="chapter-head">
           <span class="num">04</span>
-          <h2 data-i18n="g4.title">Day to day</h2>
-          <p data-i18n="g4.sub">Details you notice once it becomes part of your routine.</p>
+          <h2 data-i18n="g4.title">Workspaces and shortcuts</h2>
+          <p data-i18n="g4.sub">Group the items you open together, run a script, or revisit an older bookmark.</p>
         </header>
         <div class="rows" id="g4"></div>
       </section>
@@ -115,8 +115,8 @@
       <section class="chapter" id="c7">
         <header class="chapter-head">
           <span class="num">05</span>
-          <h2 data-i18n="g6.title">For AI assistants</h2>
-          <p data-i18n="g6.sub">With the MCP server on, Claude Code, Cursor and other MCP clients can query the same index. It is off by default.</p>
+          <h2 data-i18n="g6.title">MCP for AI assistants</h2>
+          <p data-i18n="g6.sub">Claude Code, Cursor and other MCP clients can search the same index through an optional local server.</p>
         </header>
         <div class="rows" id="g6"></div>
       </section>
@@ -124,8 +124,8 @@
       <section class="chapter" id="c5">
         <header class="chapter-head">
           <span class="num">06</span>
-          <h2 data-i18n="rest.title">More</h2>
-          <p data-i18n="rest.sub">Smaller features, in no particular order.</p>
+          <h2 data-i18n="rest.title">More features and settings</h2>
+          <p data-i18n="rest.sub">File actions, system commands, and options for indexing and the search window.</p>
         </header>
         <dl class="rest" id="rest"></dl>
       </section>
@@ -133,30 +133,30 @@
       <section class="chapter privacy" id="c6">
         <header class="chapter-head">
           <span class="num">07</span>
-          <h2 data-i18n="g5.title">Privacy</h2>
+          <h2 data-i18n="g5.title">Indexing and privacy</h2>
         </header>
         <ul class="claims" id="g5"></ul>
       </section>
 
       <section class="starchart" id="starchart" hidden>
         <div class="sc-head">
-          <h3 data-i18n="stars.title">Star history</h3>
-          <a class="sc-link" href="https://github.com/newdee/magpie/stargazers" data-i18n="stars.cta">Add yours</a>
+          <h3 data-i18n="stars.title">GitHub star history</h3>
+          <a class="sc-link" href="https://github.com/newdee/magpie/stargazers" data-i18n="stars.cta">View on GitHub</a>
         </div>
         <div class="sc-plot" id="sc-plot"></div>
       </section>
 
       <section class="closing">
-        <h2 data-i18n="close.title">Find what you saved, with one hotkey.</h2>
+        <h2 data-i18n="close.title">Install magpie</h2>
         <div class="cta">
           <a class="btn primary" href="https://github.com/newdee/magpie/releases/latest" data-i18n="hero.download">Download</a>
-          <a class="btn ghost" href="https://github.com/newdee/magpie#readme" data-i18n="close.docs">Full documentation</a>
+          <a class="btn ghost" href="https://github.com/newdee/magpie#readme" data-i18n="close.docs">Read the README</a>
         </div>
       </section>
     </main>
 
     <footer>
-      <span data-i18n="footer.built">Built with Rust + Tauri.</span>
+      <span data-i18n="footer.built">Built with Rust and Tauri</span>
       <a href="https://github.com/newdee/magpie">github.com/newdee/magpie</a>
     </footer>
 
