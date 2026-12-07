@@ -1,3 +1,61 @@
+# 验收记录 2026-12-07（Linux 的 ONNX Runtime 改从 PyPI 取；procs 测试偶发 Text file busy）
+
+用户拍板：GitHub 上的 `microsoft/onnxruntime` 从 2026-11-17 起是私有仓库，release 文件全部 404，Linux 的 CI 和发版
+都卡在取库这一步。改从微软在 PyPI 发的 onnxruntime 1.28.0 包里取库，不等仓库恢复。
+
+## 改动
+
+- `scripts/fetch-onnxruntime.sh`：下载 PyPI 的 `onnxruntime-1.28.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl`，
+  按 URL 和 sha256 固定；用 `python3 -I` 从包里取出 `onnxruntime/capi/libonnxruntime.so.1.28.0`（Ubuntu 22.04 默认没有
+  unzip）。版本从 1.28.2 改成 1.28.0：PyPI 没有 1.28.2，而 ort-sys 2.0.0-rc.13 在 Windows / macOS 链接的就是 1.28.0
+  （它的 `dist.tsv` 写的是 `ms@1.28.0`），三个平台现在同一版本。
+- `core/src/procs.rs` 测试：探针程序改用 `cp` 复制。原来 `std::fs::copy` 在测试进程里开着写句柄，别的测试线程这时
+  fork 出的子进程会继承这个句柄直到它 exec，探针启动就报 ETXTBSY。11-09 那条「core 偶发 1 条失败，名字不明」多半是它。
+
+## 风险评估
+
+- 库本身：取出的文件 SONAME `libonnxruntime.so.1`，导出 `OrtGetApiBase@@VERS_1.28.0`，最高要 `GLIBC_2.27` /
+  `GLIBCXX_3.4.21`，和原来 GitHub 那份同一水平，22.04（glibc 2.35）的门槛不变。API 28 ≥ ort 要的 api-27。
+- 原行为：`src-tauri/lib/libonnxruntime.so` 的位置、权限 755、`.version` 文件的用法不变；旧脚本留下的 `1.28.2` 标记会
+  触发重新下载。release 的「AppImage 里有 libonnxruntime.so、glibc ≤ 2.35」检查不用改。
+- 失败路径：下载失败、sha256 不对、包里没有这个版本的文件，脚本都非零退出，不留半个文件，已有的库不动。
+- procs 改动只在非 Windows 生效；Windows 分支照旧。macOS 上同一测试改前改后结果一样（见 R2）。
+- 同类写法：全仓只有这一处「复制可执行文件后立刻运行」。`videos.rs` 解压 ffmpeg 后也会运行它，但应用里不是几十个
+  线程同时 fork，窗口只有几微秒，下次运行就好；没改，记在这里。
+
+## 发现并修复（记账）
+
+| # | 轮 | 问题 | 处理 |
+|---|----|------|------|
+| 1 | R1 回归 | `cargo test -p magpie-core` 在 22.04 上 `procs` 测试 4/24 次失败：`Os { code: 26, kind: ExecutableFileBusy }` | 见上「改动」第二条。改后 0/60。本轮作废 |
+| 2 | R3 可复现 | 一次运行只打出标题就以 1 退出，没有任何错误输出；单独重跑通过 | 原因说不清，按代码问题处理，本轮作废，代码未改 |
+
+不算代码问题、照常计数的一项：Windows 上 `cargo clean` 后首次编译测试，ort-sys 的构建脚本 panic
+（`dynamic_link.rs:42` 复制 DirectML.dll 时 NotFound）。依据：cargo 1.100 的构建目录多了一层
+（`target/debug/build/ort-sys/<hash>/out`），脚本按旧布局往上数三层，复制到不存在的 `target/debug/build/deps`；手动建好
+这两个目录后通过，代码没动。这会影响 Windows 的干净构建（包括 release 的 Windows 任务），留作后续。
+
+## 轮次
+
+- R1（机制，作废）：取库从零 / 缓存 / 旧标记 / 坏哈希全过；e2e 示例（e5 + SigLIP 走取出的库）通过；发现 #1。
+- R2（机制，干净，修 #1 后）：clippy -D warnings Linux（core + app）0、Windows（core）0；Windows procs 5/5；
+  取库 A1–A5 全过（含「包里没有 9.9.9」：KeyError 退出 1，旧库哈希不变）；e2e 通过；core 全量 296 过 0 败。
+- R3（可复现，作废）：发现 #2。
+- R4（静态 + 失败路径，干净）：读全部 diff；`bash -n` 通过；除本文件历史外仓库里没有 `1.28.2` 和 GitHub 下载地址；
+  A1–A5 再过一遍；下载 404：打出 `curl: (22) … 404`，退出 22，旧库不变。
+- R5（回归 + 跨平台，干净）：WSL Ubuntu 22.04.5 e2e：47 个文件、718 个分块向量、中文查询召回、向量逐字节一致、
+  bird.png 自相似 1.0000；core 全量 296 过 0 败；Windows procs 5/5；Mac（aarch64）同一测试在 a996a91 和改后都是
+  4 过 1 败，失败的是同一个断言（`our_own_children…`，行号因加了 7 行从 342 变 349），是原有问题，与本次无关。
+- R6（可复现，干净）：两次从零取库，库的 sha256 都是 `aa4079d1…20381083`，和前面每一轮取到的一致；core 全量连跑 40 次，
+  0 失败（改前同样跑法 4/24 失败）。
+
+## 遗留
+
+- Windows 干净构建时 ort-sys 复制 DLL 失败（上文），下次发版前要处理。
+- Mac 上 `our_own_children_and_grandchildren_are_never_offered_or_ended` 原有失败。
+
+---
+
 # 验收记录 2026-11-09（笔记列表与「已记下」提示，#26）
 
 用户拍板：做列表和「已记下」提示，删除和卸载提醒先不做。Tikas 2026-11-01 在 #26 提。
