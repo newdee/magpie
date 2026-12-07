@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Linux only: put Microsoft's ONNX Runtime build at src-tauri/lib/libonnxruntime.so,
 # which the Linux bundles ship and magpie loads at run time (core/src/onnx.rs).
-# Microsoft's build needs glibc 2.27, so the app runs on Ubuntu 22.04; the
+# Microsoft's build needs glibc 2.28, so the app runs on Ubuntu 22.04; the
 # build `ort` links statically elsewhere needs glibc 2.38.
-# Keep ORT_VERSION at or above the API level `ort` is built for (api-27 today)
-# and in step with the version `ort` links on Windows and macOS (1.28.0 for
-# ort-sys 2.0.0-rc.13).
+# Keep ORT_VERSION at or above the API level `ort` is built for (api-31 today)
+# and in step with the version `ort` links on Windows and macOS (1.31.0 for
+# ort-sys 2.0.0-rc.15).
 #
 # The library comes out of Microsoft's onnxruntime wheel on PyPI: the GitHub
 # release assets went away when microsoft/onnxruntime was made private
@@ -14,9 +14,9 @@
 # bindings; any CPython tag of the wheel carries it, cp312 is pinned here.
 set -euo pipefail
 
-ORT_VERSION=1.28.0
-WHEEL_URL=https://files.pythonhosted.org/packages/95/df/5486ab03e9be288d5268867054c8b04bebcf95bfd12e801c05cc67703dab/onnxruntime-1.28.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
-WHEEL_SHA256=0a83bdb70d143cede762b677789bf2a7acca54b3fb82565601d5c30695aa933c
+ORT_VERSION=1.31.0
+WHEEL_URL=https://files.pythonhosted.org/packages/6c/44/1e9e762b95b7da0a8424913a1ed7c38cdaf88624a3c41ddba24ebac88bc9/onnxruntime-1.31.0-cp312-cp312-manylinux_2_28_x86_64.whl
+WHEEL_SHA256=5e129d6c56abd53e659cb70f00a108d6824086470ff99c2e47a82e5786563db3
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dest="$root/src-tauri/lib/libonnxruntime.so"

@@ -8,7 +8,7 @@ name = "magpie_core"
 
 [dependencies]
 rusqlite = { version = "0.40", features = ["bundled", "serde_json"] }
-fastembed = "6"
+fastembed = "7.8"
 reqwest = { version = "0.13", features = ["json", "gzip"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -19,8 +19,8 @@ tokio = { workspace = true }
 futures = "0.3"
 ignore = "0.4"
 # siglip.rs drives these directly; versions pinned to match fastembed's tree
-ort = "=2.0.0-rc.13"
-tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
+ort = "=2.0.0-rc.15"
+tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
 image = "0.25"
 ndarray = "0.17"
 hf-hub = { version = "0.5", default-features = false, features = ["ureq", "native-tls"] }
@@ -78,7 +78,7 @@ xattr = "1.6"
 # Linux loads Microsoft's libonnxruntime at run time instead of linking ort's
 # prebuilt, which needs glibc 2.38 (see onnx.rs). Unifies with the ort above
 # and fastembed's, so the whole tree loads dynamically on Linux only.
-ort = { version = "=2.0.0-rc.13", features = ["load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", features = ["load-dynamic"] }
 
 [target."cfg(windows)".dependencies]
 clipboard-win = "5.4.1"

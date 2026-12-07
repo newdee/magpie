@@ -61,7 +61,8 @@ impl Siglip {
         threads: usize,
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
-        crate::onnx::ensure_runtime()?;
+        // no runtime: say so, instead of downloading files it cannot load
+        crate::onnx::environment()?;
         let paths = match Self::hf_hub_paths(cache_dir) {
             Ok(p) => p,
             Err(primary) => Self::direct_paths(cache_dir, progress)
@@ -77,7 +78,7 @@ impl Siglip {
         threads: usize,
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
-        crate::onnx::ensure_runtime()?;
+        crate::onnx::environment()?;
         let paths = Self::direct_paths(cache_dir, progress)?;
         progress("loading".to_string());
         Self::from_paths(paths, threads)
@@ -167,8 +168,9 @@ impl Siglip {
             _ => FilterType::CatmullRom, // bicubic
         };
 
+        let env = crate::onnx::environment()?;
         let session = |file: &Path| -> Result<Session> {
-            Ok(Session::builder()?
+            Ok(Session::builder(&env)?
                 .with_intra_threads(threads)
                 .map_err(|e| anyhow!("intra threads: {e}"))?
                 .with_execution_providers([crate::threads::cpu_provider()])

@@ -1,35 +1,44 @@
-//! Where the ONNX Runtime library comes from.
+//! Where the ONNX Runtime library comes from, and the one environment every
+//! session is built in.
 //!
 //! Windows and macOS link it into the binary (`ort`'s prebuilt). On Linux that
 //! prebuilt needs glibc 2.38, which leaves out Ubuntu 22.04 and Debian 12, so
 //! there `ort` is built with `load-dynamic` and the bundles ship Microsoft's
-//! own `libonnxruntime.so` (glibc 2.27), fetched by
-//! `scripts/fetch-onnxruntime.sh`. Every model constructor calls
-//! [`ensure_runtime`] first, so a missing library is a plain error in the
-//! model status instead of a panic inside `ort`.
+//! own `libonnxruntime.so` (glibc 2.28), fetched by
+//! `scripts/fetch-onnxruntime.sh`. Every model constructor starts from
+//! [`environment`], so a missing library is a plain error in the model status
+//! instead of a panic inside `ort`.
 
-/// Load the ONNX Runtime library once. A no-op where it is linked in.
-pub fn ensure_runtime() -> anyhow::Result<()> {
+use ort::environment::Environment;
+use std::sync::OnceLock;
+
+/// The process's ONNX Runtime environment, built on first use (on Linux after
+/// loading the library) and handed to every session: fastembed's and our own.
+///
+/// ONNX Runtime allows one environment per process, and `ort` refuses to
+/// build a second one even after the first is dropped, so it is kept here for
+/// the life of the process. A failure is kept too: it means the library is
+/// missing or broken, which a retry within the same run does not change.
+pub fn environment() -> anyhow::Result<Environment> {
+    static ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
+    ENV.get_or_init(build).clone().map_err(anyhow::Error::msg)
+}
+
+fn build() -> Result<Environment, String> {
     #[cfg(target_os = "linux")]
-    {
-        use std::sync::OnceLock;
-        static LOADED: OnceLock<Result<(), String>> = OnceLock::new();
-        LOADED
-            .get_or_init(|| {
-                let tried = candidates();
-                let path = tried.iter().find(|p| p.is_file()).ok_or_else(|| {
-                    let list = tried.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
-                    format!("ONNX Runtime library not found (looked in {list})")
-                })?;
-                ort::init_from(path).map_err(|e| format!("load {}: {e}", path.display()))?.commit();
-                log::info!("onnx runtime loaded from {}", path.display());
-                Ok(())
-            })
-            .clone()
-            .map_err(anyhow::Error::msg)
-    }
+    let builder = {
+        let tried = candidates();
+        let path = tried.iter().find(|p| p.is_file()).ok_or_else(|| {
+            let list = tried.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+            format!("ONNX Runtime library not found (looked in {list})")
+        })?;
+        let builder = ort::init_from(path).map_err(|e| format!("load {}: {e}", path.display()))?;
+        log::info!("onnx runtime loaded from {}", path.display());
+        builder
+    };
     #[cfg(not(target_os = "linux"))]
-    Ok(())
+    let builder = ort::init();
+    builder.build().map_err(|e| format!("ONNX Runtime environment: {e}"))
 }
 
 /// In order: `ORT_DYLIB_PATH` (tests, custom installs), then the bundles'

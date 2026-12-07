@@ -36,9 +36,10 @@ impl Embedder {
     }
 
     fn new_hub(cache_dir: &Path, threads: usize) -> Result<Self> {
-        crate::onnx::ensure_runtime()?;
+        let env = crate::onnx::environment()?;
         let model = TextEmbedding::try_new(
             TextInitOptions::new(EmbeddingModel::MultilingualE5Small)
+                .with_environment(env)
                 .with_cache_dir(cache_dir.to_path_buf())
                 .with_show_download_progress(false)
                 .with_intra_threads(threads)
@@ -58,7 +59,7 @@ impl Embedder {
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
         // no runtime: say so, instead of downloading files it cannot load
-        crate::onnx::ensure_runtime()?;
+        crate::onnx::environment()?;
         let primary = match Self::new_hub(cache_dir, threads) {
             Ok(s) => return Ok(s),
             Err(e) => e,
@@ -73,7 +74,7 @@ impl Embedder {
         threads: usize,
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
-        crate::onnx::ensure_runtime()?;
+        let env = crate::onnx::environment()?;
         let manual = cache_dir.join("manual-e5");
         let endpoint = download::hf_endpoint();
         for (remote, local) in E5_FILES {
@@ -110,6 +111,7 @@ impl Embedder {
         let model = TextEmbedding::try_new_from_user_defined(
             user_model,
             InitOptionsUserDefined::new()
+                .with_environment(env)
                 .with_max_length(512)
                 .with_intra_threads(threads)
                 .with_execution_providers(vec![crate::threads::cpu_provider()]),

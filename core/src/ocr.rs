@@ -125,7 +125,7 @@ impl Ocr {
         threads: usize,
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
-        crate::onnx::ensure_runtime()?;
+        let env = crate::onnx::environment()?;
         let spec = model_spec(model_id)?;
         let manual = cache_dir.join(spec.dir);
         let endpoint = crate::download::hf_endpoint();
@@ -150,7 +150,7 @@ impl Ocr {
         }
         progress("loading".into());
         let session = |local: &str| -> Result<Session> {
-            Ok(Session::builder()?
+            Ok(Session::builder(&env)?
                 .with_intra_threads(threads)
                 .map_err(|e| anyhow::anyhow!("intra threads: {e}"))?
                 .with_execution_providers([crate::threads::cpu_provider()])
