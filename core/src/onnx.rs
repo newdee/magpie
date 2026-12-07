@@ -64,11 +64,15 @@ mod tests {
     fn the_bundle_folder_is_looked_in_after_the_override() {
         let c = super::candidates();
         let names: Vec<String> = c.iter().map(|p| p.to_string_lossy().replace('\\', "/")).collect();
-        let bundle = names.iter().position(|p| p.ends_with("/../lib/magpie/libonnxruntime.so")).expect("bundle folder");
-        let beside = names.iter().position(|p| p.ends_with("/libonnxruntime.so") && !p.contains("/lib/magpie/")).expect("beside the binary");
-        assert!(bundle < beside);
-        if std::env::var_os("ORT_DYLIB_PATH").is_some_and(|p| !p.is_empty()) {
-            assert_eq!(bundle, 1, "the override comes first");
+        let over = std::env::var_os("ORT_DYLIB_PATH").filter(|p| !p.is_empty());
+        if let Some(p) = &over {
+            assert_eq!(c[0], std::path::PathBuf::from(p), "the override comes first");
         }
+        // the override can be any path, even one that looks like the other
+        // two (src-tauri/lib/libonnxruntime.so), so they are looked for after it
+        let rest = &names[usize::from(over.is_some())..];
+        let bundle = rest.iter().position(|p| p.ends_with("/../lib/magpie/libonnxruntime.so")).expect("bundle folder");
+        let beside = rest.iter().position(|p| p.ends_with("/libonnxruntime.so") && !p.contains("/lib/magpie/")).expect("beside the binary");
+        assert_eq!((bundle, beside), (0, 1), "the bundle folder, then the binary's own: {rest:?}");
     }
 }
