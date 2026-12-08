@@ -37,11 +37,61 @@
   --hair: #d5d9df;
   --red: #e0393e;
   --mg: #1c6fd0;
-  --hl: #ffe872;
-  --mgg: linear-gradient(90deg, #0b9e8f 0%, #1c7fd6 38%, #5a4fe0 68%, #9b44c8 100%);
+  --hl: #ffe872; /* the marker itself: underlines, marker-coloured text */
+  --hl-bg: #ffe872; /* the marker laid behind text */
+  --hl-soft: rgba(255, 232, 114, 0.7);
+  --area: rgba(255, 232, 114, 0.45); /* under the star curve */
+  --g1: #0b9e8f;
+  --g2: #1c7fd6;
+  --g3: #5a4fe0;
+  --g4: #9b44c8;
+  --mgg: linear-gradient(90deg, var(--g1) 0%, var(--g2) 38%, var(--g3) 68%, var(--g4) 100%);
+  --card: #fff;
+  --text2: #3d4149;
+  --ph: #858b94; /* placeholders are 26px hand-lettering: 3:1 on the page and the card */
+  --tape1: rgba(255, 232, 114, 0.62);
+  --tape2: rgba(174, 214, 255, 0.6);
+  --shadow: 0 18px 36px -22px rgba(20, 24, 40, 0.55), 0 2px 6px rgba(20, 24, 40, 0.12);
+  --term: #1f2228;
+  /* the bird keeps a magpie's colours in both themes */
+  --bird: #24272d;
+  --belly: #fffefb;
+  color-scheme: light;
   --hand: "Caveat", "MagpieKai", "Kaiti SC", "KaiTi", cursive;
   --ui: "Newsreader", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Georgia, serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+/* Dark: the same notebook at night. The theme is set on <html> by the inline
+   script in index.html (stored choice, else the OS setting) before the first
+   paint; site.js keeps it in step with the toggle and the OS. */
+:root[data-theme="dark"] {
+  --bg: #17191d;
+  --grid: #22262d;
+  --ink: #e7e4dc;
+  --muted: #a3a8b0;
+  --hair: #3b4048;
+  --red: #ff6b63;
+  --mg: #6aaeff;
+  --hl: #e9c74a;
+  --hl-bg: rgba(233, 199, 74, 0.3);
+  --hl-soft: rgba(233, 199, 74, 0.26);
+  --area: rgba(233, 199, 74, 0.16);
+  --g1: #33c9b8;
+  --g2: #4ea6ff;
+  --g3: #9088ff;
+  --g4: #cf84ec;
+  --card: #20242b;
+  --text2: #c8ccd2;
+  --ph: #737982;
+  --tape1: rgba(233, 205, 100, 0.36);
+  --tape2: rgba(120, 176, 255, 0.32);
+  /* a hairline ring: dark screenshots would melt into a dark page */
+  --shadow: 0 0 0 1px #343943, 0 18px 36px -22px rgba(0, 0, 0, 0.85), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --term: #0f1114;
+  --bird: #101114;
+  --belly: #f2eee6;
+  color-scheme: dark;
 }
 html {
   -webkit-text-size-adjust: 100%;
@@ -99,14 +149,14 @@ kbd {
   border: 1.4px solid var(--ink);
   border-bottom-width: 2.6px;
   border-radius: 5px;
-  background: #fff;
+  background: var(--card);
   white-space: nowrap;
 }
 code {
   font-family: var(--mono);
   font-size: 0.84em;
   padding: 0 0.25em;
-  background: linear-gradient(transparent 60%, rgba(255, 232, 114, 0.7) 60%);
+  background: linear-gradient(transparent 60%, var(--hl-soft) 60%);
 }
 
 /* ---------- top ---------- */
@@ -119,7 +169,7 @@ code {
   align-items: center;
   gap: 16px;
   padding: 14px 0 10px;
-  background: linear-gradient(var(--bg) 70%, rgba(255, 254, 251, 0));
+  background: linear-gradient(var(--bg) 70%, transparent);
 }
 .brand {
   display: flex;
@@ -177,6 +227,36 @@ code {
   stroke-width: 1.6;
   filter: url(#rough);
 }
+/* light or dark: the moon offers the night, the sun offers the day */
+.theme {
+  appearance: none;
+  display: inline-flex;
+  background: none;
+  border: 0;
+  padding: 4px;
+  color: inherit;
+  cursor: pointer;
+}
+.theme svg {
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+}
+.theme .pen {
+  stroke-width: 1.8;
+  transition: fill 0.2s;
+}
+.theme:hover .moon,
+.theme:hover .sun circle {
+  fill: var(--hl-bg);
+}
+.theme .sun,
+[data-theme="dark"] .theme .moon {
+  display: none;
+}
+[data-theme="dark"] .theme .sun {
+  display: inline;
+}
 .star {
   display: inline-flex;
   align-items: center;
@@ -192,7 +272,7 @@ code {
   transition: fill 0.2s;
 }
 .star:hover .pen {
-  fill: var(--hl);
+  fill: var(--hl-bg);
 }
 
 /* ---------- landing ---------- */
@@ -384,7 +464,7 @@ h2,
 }
 /* the highlighter runs across a heading when it comes into view */
 :is(h2, .chap h3) span {
-  background: linear-gradient(transparent 56%, var(--hl) 56%) no-repeat 0 0 / 0% 100%;
+  background: linear-gradient(transparent 56%, var(--hl-bg) 56%) no-repeat 0 0 / 0% 100%;
   padding-inline: 6px;
   transition: background-size 0.9s cubic-bezier(0.6, 0.1, 0.3, 1);
   -webkit-box-decoration-break: clone;
@@ -422,6 +502,18 @@ h2,
 }
 .fillbg {
   fill: var(--bg);
+}
+/* the magpie (header and comic) keeps its own black and white */
+:is(.brand svg, #bird) .fillink {
+  fill: var(--bird);
+}
+:is(.brand svg, #bird) .fillbg {
+  fill: var(--belly);
+}
+/* at night its black needs a chalk edge to stand off the page */
+[data-theme="dark"] :is(.brand svg, #bird) .fillink {
+  stroke: var(--ink);
+  stroke-width: 1.2;
 }
 .rg {
   filter: url(#rough);
@@ -576,7 +668,7 @@ h2,
   height: auto;
   border-radius: 10px;
   background: #1b1d22;
-  box-shadow: 0 18px 36px -22px rgba(20, 24, 40, 0.55), 0 2px 6px rgba(20, 24, 40, 0.12);
+  box-shadow: var(--shadow);
 }
 
 /* ---------- sources ---------- */
@@ -711,7 +803,7 @@ h2,
 }
 .row-copy p {
   font-size: 17.5px;
-  color: #3d4149;
+  color: var(--text2);
 }
 :lang(zh) .row-copy p {
   font-size: 16px;
@@ -731,7 +823,7 @@ h2,
   width: 100%;
   height: auto;
   border-radius: 10px;
-  box-shadow: 0 18px 36px -22px rgba(20, 24, 40, 0.55), 0 2px 6px rgba(20, 24, 40, 0.12);
+  box-shadow: var(--shadow);
 }
 /* two strips of tape: yellow on the left, blue on the right */
 .shot::before,
@@ -740,7 +832,7 @@ h2,
   position: absolute;
   width: 92px;
   height: 26px;
-  background: rgba(255, 232, 114, 0.62);
+  background: var(--tape1);
   top: -12px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   z-index: 1;
@@ -753,7 +845,7 @@ h2,
 .shot::after {
   right: -18px;
   transform: rotate(22deg);
-  background: rgba(174, 214, 255, 0.6);
+  background: var(--tape2);
 }
 .film.shot {
   margin: 56px auto 0;
@@ -784,13 +876,13 @@ h2,
   margin: 0;
   padding: 22px 24px;
   border-radius: 10px;
-  background: #1f2228;
+  background: var(--term);
   color: #d8dce3;
   font: 14px/1.7 var(--mono);
   white-space: pre-wrap;
   /* break at spaces; inside a word only when the word alone is wider than the block */
   overflow-wrap: anywhere;
-  box-shadow: 0 18px 36px -22px rgba(20, 24, 40, 0.55), 0 2px 6px rgba(20, 24, 40, 0.12);
+  box-shadow: var(--shadow);
 }
 .term .p {
   color: var(--hl);
@@ -826,7 +918,7 @@ h2,
 }
 .palette {
   position: relative;
-  background: #fff;
+  background: var(--card);
   padding: 22px 26px 18px;
 }
 .palette > svg.frame {
@@ -922,7 +1014,7 @@ h2,
   transition: transform 0.2s, background 0.2s;
 }
 .chips button:hover {
-  background: var(--hl);
+  background: var(--hl-bg);
   transform: rotate(0) translateY(-2px);
 }
 .copied {
@@ -957,7 +1049,7 @@ h2,
 }
 #restq::placeholder,
 #q::placeholder {
-  color: #9aa0a8;
+  color: var(--ph);
 }
 .rest {
   display: grid;
@@ -977,7 +1069,7 @@ h2,
   margin: 4px 0 0;
   font-size: 16px;
   line-height: 1.6;
-  color: #3d4149;
+  color: var(--text2);
 }
 :lang(zh) .rest dd {
   font-size: 15px;
@@ -1087,7 +1179,7 @@ h2,
 }
 .brew code {
   font: 14px/1.7 var(--mono);
-  background: #fff;
+  background: var(--card);
   border: 1.5px solid var(--ink);
   border-radius: 8px;
   padding: 10px 14px;
@@ -1241,7 +1333,10 @@ footer {
     font-size: 64px;
   }
 }
-@media (max-width: 760px) {
+/* The header's breakpoints come from a scan of every 4px from 300 to 1300 in
+   both languages (e2e/site/header-fit.mjs): below these widths the English
+   nav no longer fits beside the brand. */
+@media (max-width: 790px) {
   .top nav {
     gap: 14px;
     font-size: 21px;
@@ -1249,6 +1344,8 @@ footer {
   .top nav .hide-s {
     display: none;
   }
+}
+@media (max-width: 760px) {
   .notes,
   .rest {
     grid-template-columns: minmax(0, 1fr);
@@ -1257,8 +1354,8 @@ footer {
     flex-basis: 100%;
   }
 }
-/* the smallest phones: brand, language, Download and the star must share one line */
-@media (max-width: 420px) {
+/* the smallest phones: brand, language, theme, Download and the star must share one line */
+@media (max-width: 460px) {
   .brand {
     font-size: 28px;
     gap: 6px;
@@ -1267,10 +1364,22 @@ footer {
     width: 38px;
   }
   .top nav {
-    gap: 12px;
+    gap: 8px;
     font-size: 20px;
   }
+  .lang {
+    padding: 2px 5px;
+  }
+  .theme {
+    padding: 2px;
+  }
   .star span {
+    display: none;
+  }
+}
+/* the smallest phones: the bird alone stands for the name (the link keeps aria-label) */
+@media (max-width: 359px) {
+  .brand span {
     display: none;
   }
 }

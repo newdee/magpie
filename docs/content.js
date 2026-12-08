@@ -9,6 +9,7 @@ window.CONTENT = {
     "nav.tour": "Features",
     "nav.try": "Try it",
     "nav.download": "Download",
+    "theme.label": "Dark mode",
     "hero.tag": "desktop search · app launcher",
     "hero.title": null, // kept from the markup: it carries the drawn circle
     "hero.sub": "Press <kbd>Alt+Space</kbd>. Search by name, or by what you remember.",
@@ -91,6 +92,7 @@ window.CONTENT = {
     "nav.tour": "功能介绍",
     "nav.try": "试一试",
     "nav.download": "下载",
+    "theme.label": "深色模式",
     "hero.tag": "桌面搜索 · 应用启动器",
     "hero.title": "找回<em>忘了<svg viewBox=\"0 0 100 60\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><ellipse pathLength=\"1\" cx=\"50\" cy=\"31\" rx=\"48\" ry=\"27\" transform=\"rotate(-3 50 31)\"/></svg></em>的东西",
     "hero.sub": "按 <kbd>Alt+Space</kbd>，按名字搜，或者说出你记得的样子。",

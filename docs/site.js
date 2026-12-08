@@ -19,6 +19,13 @@ const store = {
       /* blocked: nothing to keep it in */
     }
   },
+  remove(k) {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* blocked: nothing was kept */
+    }
+  },
 };
 
 // Star curve state, declared up here because apply() draws the chart and runs
@@ -745,7 +752,7 @@ function drawStarChart() {
 
   host.innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(window.CONTENT[lang]["stars.aria"].replace("{n}", total.toLocaleString()).replace("{d}", fmt(t0)))}">
-      <path d="${area}" fill="var(--hl)" opacity=".45" />
+      <path d="${area}" fill="var(--area)" />
       <g class="rg">
         <path class="pen mu" d="M${P.l} ${H - P.b} H${W - P.r}" style="stroke-width:1.6" />
         <path class="pen" d="${line}" style="stroke-width:2.6" vector-effect="non-scaling-stroke" />
@@ -795,6 +802,29 @@ function drawStarChart() {
   if (starTotal != null) count.textContent = starTotal.toLocaleString();
   drawStarChart();
 })();
+
+// ---------- light or dark ----------
+// The inline script in index.html set data-theme before the first paint. A
+// stored choice wins; with none, the page follows the OS, live. Choosing what
+// the OS already shows forgets the choice, so the page follows the OS again.
+const THEME_KEY = "magpie.site.theme";
+const osDark = matchMedia("(prefers-color-scheme: dark)");
+const osTheme = () => (osDark.matches ? "dark" : "light");
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("theme").setAttribute("aria-pressed", String(t === "dark"));
+}
+$("theme").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  if (next === osTheme()) store.remove(THEME_KEY);
+  else store.set(THEME_KEY, next);
+  setTheme(next);
+});
+osDark.addEventListener?.("change", () => {
+  const saved = store.get(THEME_KEY);
+  if (saved !== "dark" && saved !== "light") setTheme(osTheme());
+});
+setTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
 
 // ---------- start ----------
 $("lang").addEventListener("click", () => {
