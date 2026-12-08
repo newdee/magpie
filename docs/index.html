@@ -3,139 +3,376 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>magpie · Desktop search and app launcher</title>
+    <title>magpie · Find what you forgot</title>
     <meta
       name="description"
       content="Desktop search and app launcher for files, images, videos, GitHub stars, browser bookmarks and history, and the clipboard. Indexing and search run locally."
     />
-    <meta property="og:title" content="magpie" />
+    <meta property="og:title" content="magpie · Find what you forgot" />
     <meta property="og:description" content="Desktop search and app launcher for Windows, macOS and Linux." />
     <!-- fonts are served from this repo: a stylesheet link to fonts.googleapis.com
          blocks rendering wherever that host is unreachable, which is most of
          mainland China -->
-    <link rel="preload" href="fonts/Inter-400-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="fonts/Inter-700-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/Caveat.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/Newsreader.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <div class="grain" aria-hidden="true"></div>
+    <!-- shared defs: the pencil wobble, the wing-sheen gradient for strokes, the sunset photo -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <filter id="rough" x="-5%" y="-5%" width="110%" height="110%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="3" />
+          <feDisplacementMap in="SourceGraphic" scale="2.6" />
+        </filter>
+        <linearGradient id="mgline" x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stop-color="#0b9e8f" />
+          <stop offset=".38" stop-color="#1c7fd6" />
+          <stop offset=".68" stop-color="#5a4fe0" />
+          <stop offset="1" stop-color="#9b44c8" />
+        </linearGradient>
+        <linearGradient id="sunset" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stop-color="#ffb35c" />
+          <stop offset=".62" stop-color="#ff6a4d" />
+          <stop offset=".63" stop-color="#5b3b63" />
+          <stop offset="1" stop-color="#3a2747" />
+        </linearGradient>
+      </defs>
+    </svg>
 
-    <header class="top">
-      <a class="brand" href="#top">magpie<span class="dot">.</span></a>
+    <header class="top w">
+      <a class="brand" href="#top" aria-label="magpie">
+        <svg viewBox="-52 -44 136 74" aria-hidden="true">
+          <path class="fillink" d="M20 4 L80 -8 L82 0 L22 12 Z" />
+          <ellipse cx="0" cy="0" rx="28" ry="17" class="fillbg pen" />
+          <path class="fillink" d="M-26 -6 C-14 -18 14 -18 28 -2 C14 -8 -8 -6 -26 -6 Z" />
+          <circle cx="-26" cy="-12" r="12" class="fillink" />
+          <circle cx="-30" cy="-14" r="2.6" fill="#fff" />
+          <path class="fillink" d="M-37 -14 L-52 -10 L-37 -6 Z" />
+          <path d="M-4 -8 C2 -30 16 -40 30 -42 C24 -26 20 -12 16 -4 Z" fill="var(--ink)" stroke="url(#mgline)" stroke-width="3" />
+        </svg>
+        <span>magpie<i>.</i></span>
+      </a>
       <nav>
-        <a class="nav-link" href="#tour" data-i18n="nav.tour">Features</a>
-        <button id="lang" class="lang-btn" type="button">中文</button>
-        <a class="btn small" href="https://github.com/newdee/magpie/releases/latest" data-i18n="nav.download">Download</a>
-        <!-- the star button doubles as the repo link, so there is no separate
-             "Repo" entry: it pointed at the same place -->
-        <a class="star-btn" id="star" href="https://github.com/newdee/magpie">
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"
-            />
-          </svg>
+        <a class="hide-s" href="#how" data-i18n="nav.how">How it works</a>
+        <a class="hide-s" href="#tour" data-i18n="nav.tour">Features</a>
+        <a class="hide-s" href="#try" data-i18n="nav.try">Try it</a>
+        <button class="lang" id="lang" type="button">
+          <span>中文</span>
+          <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="50" cy="20" rx="48" ry="17" /></svg>
+        </button>
+        <a href="https://github.com/newdee/magpie/releases/latest" data-i18n="nav.download">Download</a>
+        <!-- the star link doubles as the repo link -->
+        <a class="star" href="https://github.com/newdee/magpie" aria-label="GitHub">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pen" d="M12 3 L14.6 9 L21 9.4 L16 13.6 L17.6 20 L12 16.5 L6.4 20 L8 13.6 L3 9.4 L9.4 9 Z" /></svg>
           <span id="star-count">Star</span>
         </a>
       </nav>
     </header>
 
-    <!-- chapter rail, built by site.js; hidden when the viewport can't spare
-         the room (see the media query in style.css) -->
+    <!-- chapter index, built by site.js; only on screens wide enough to hold it beside the column -->
     <nav class="rail" id="rail" aria-label="Sections"></nav>
 
-    <main id="top">
-      <section class="hero">
-        <span class="eyebrow" data-i18n="hero.eyebrow">Local search · Open source</span>
-        <h1 data-i18n="hero.title">Desktop search with magpie</h1>
-        <p class="lede" data-i18n="hero.lede">
-          Press Alt+Space to find files, screenshots, video scenes, starred GitHub repositories, browser pages and clipboard history, or to launch an app. Search by name or by what you remember about the content. Indexing and search run on your computer.
+    <main id="top" class="w">
+      <section class="landing">
+        <span class="tag" data-i18n="hero.tag">desktop search · app launcher</span>
+        <h1 data-i18n="hero.title">Find what you <span class="nw"><em>forgot<svg viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true"><ellipse pathLength="1" cx="50" cy="31" rx="48" ry="27" transform="rotate(-3 50 31)" /></svg></em>.</span></h1>
+        <p class="sub" data-i18n="hero.sub">Press <kbd>Alt+Space</kbd>. Search by name, or by what you remember.</p>
+        <p class="by" data-i18n="hero.by">
+          Files, screenshots, video scenes, starred GitHub repositories, browser pages and the clipboard, in one box. It launches apps too. Indexing and search run on your computer.<small>Free · MIT · Windows / macOS / Linux</small>
         </p>
-        <div class="cta">
-          <a class="btn primary" href="https://github.com/newdee/magpie/releases/latest" data-i18n="hero.download">Download</a>
-          <a class="btn ghost" href="https://github.com/newdee/magpie" data-i18n="hero.source">View source</a>
+        <div class="resources">
+          <a class="resource" href="https://github.com/newdee/magpie/releases/latest">
+            <span><svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M6.5 10l5.5 5.5L17.5 10M4 20.5h16" /></svg><b data-i18n="hero.download">Download</b></span>
+            <svg class="st" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path d="M3 9 C 25 4, 55 12, 97 6" /></svg>
+          </a>
+          <a class="resource" href="https://github.com/newdee/magpie">
+            <span><svg class="mk gh" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z" /></svg><b data-i18n="hero.source">Source</b></span>
+            <svg class="st" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path d="M3 7 C 30 11, 60 3, 97 8" /></svg>
+          </a>
         </div>
-        <p class="meta" data-i18n="hero.meta">Free · MIT · Windows / macOS / Linux</p>
+        <p class="hint" id="hint" data-i18n="hero.hint">keep scrolling</p>
+      </section>
 
-        <figure class="stage">
+      <!-- The drawing is a function of scroll progress alone: five steps, one caption each. -->
+      <section class="pin" id="how" aria-label="How magpie finds a file" data-i18n-label="a.how">
+        <div class="pin-in">
+          <h2><span data-i18n="how.title">How it goes</span></h2>
+          <svg id="comic" viewBox="0 0 1080 420" role="img" aria-labelledby="cap capsub">
+            <!-- boundary: the computer everything happens on (drawn last) -->
+            <g class="rg">
+              <rect id="bound" class="pen mu" x="14" y="6" width="1052" height="404" rx="26" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" style="stroke-width: 2" />
+            </g>
+            <text id="boundlbl" class="lbl mu" x="330" y="398" font-size="24" opacity="0" data-i18n="how.bound">all of this, on your computer</text>
+
+            <!-- the person -->
+            <g id="person">
+              <g class="rg">
+                <path class="pen" d="M88 392 C 92 340, 100 300, 130 296 C 160 300, 168 340, 172 392" />
+                <circle class="pen fillbg" cx="130" cy="244" r="48" />
+                <path id="brows" class="pen" d="M104 226 L120 219 M156 226 L140 219" />
+                <path id="mouth" class="pen" d="M114 268 Q130 266 146 268" />
+              </g>
+              <ellipse class="eye" cx="116" cy="240" rx="4.2" ry="6" />
+              <ellipse class="eye" cx="144" cy="240" rx="4.2" ry="6" />
+              <line x1="30" y1="392" x2="300" y2="392" class="pen mu" style="stroke-width: 1.6" />
+            </g>
+
+            <!-- the thought -->
+            <g id="thought">
+              <g class="rg">
+                <circle class="pen" cx="176" cy="184" r="7" pathLength="1" />
+                <circle class="pen" cx="196" cy="160" r="11" pathLength="1" />
+                <path id="cloud" class="pen fillbg" pathLength="1" d="M214 96 C 200 60, 250 34, 282 52 C 300 22, 360 26, 366 62 C 400 64, 404 116, 372 128 C 372 158, 318 166, 300 148 C 276 170, 226 160, 230 132 C 196 132, 192 100, 214 96 Z" />
+                <rect class="pen" x="262" y="64" width="72" height="50" rx="3" style="fill: url(#sunset)" />
+                <circle cx="306" cy="88" r="7" fill="#fff6d8" />
+              </g>
+              <text class="lbl" x="300" y="196" text-anchor="middle" font-size="22" data-i18n="how.think">a sunset… last month?</text>
+            </g>
+
+            <!-- the keys -->
+            <g id="keys" opacity="0">
+              <g id="keysdown" class="rg">
+                <rect class="pen fillbg" x="336" y="318" width="86" height="56" rx="9" />
+                <rect class="pen fillbg" x="436" y="318" width="190" height="56" rx="9" />
+                <text class="lbl" x="379" y="355" text-anchor="middle" font-size="28" font-weight="700">Alt</text>
+                <text class="lbl" x="531" y="355" text-anchor="middle" font-size="28" font-weight="700">Space</text>
+              </g>
+              <text class="lbl red" x="481" y="306" text-anchor="middle" font-size="26" id="presslbl" opacity="0">click!</text>
+            </g>
+
+            <!-- the search box -->
+            <g id="box" opacity="0">
+              <g class="rg">
+                <rect id="boxr" class="pen fillbg" x="400" y="34" width="600" height="62" rx="12" pathLength="1" />
+                <circle class="pen" cx="430" cy="62" r="10" />
+                <path class="pen" d="M437 69 l9 9" />
+              </g>
+              <text id="typed" class="lbl" x="460" y="74" font-size="32" font-weight="700"></text>
+              <rect id="caret" x="0" y="48" width="2.5" height="30" class="fillink" />
+            </g>
+
+            <!-- results -->
+            <g id="results" opacity="0">
+              <g class="rg">
+                <path class="pen mg" d="M404 114 v46" style="stroke-width: 4" />
+                <rect class="pen" x="434" y="118" width="54" height="38" rx="4" stroke-dasharray="5 6" />
+                <path class="pen mu" d="M420 184 h520" stroke-dasharray="6 8" style="stroke-width: 1.6" />
+              </g>
+              <text class="lbl" x="502" y="140" font-size="27" font-weight="700">sunset-cliff.jpg</text>
+              <text class="lbl mu" x="502" y="160" font-size="19" data-i18n="how.row1">Pictures/screenshots · 94% alike</text>
+              <text class="lbl mu" x="434" y="212" font-size="21" data-i18n="how.row2">drone-coast.mp4 · the scene at 3:24</text>
+            </g>
+
+            <!-- the pile: everything on the computer -->
+            <g id="pile">
+              <g class="pi" data-x="716" data-y="334" data-r="-8"><g class="rg"><path class="pen fillbg" d="M-40 -24 h26 l8 8 h46 v44 h-80 Z" /></g><text class="lbl mu" y="18" text-anchor="middle" font-size="18">notes/</text></g>
+              <g class="pi" data-x="790" data-y="368" data-r="6"><g class="rg"><rect class="pen fillbg" x="-26" y="-34" width="52" height="64" rx="3" /><path class="pen mu" d="M-16 -18 h32 M-16 -6 h32 M-16 6 h22 M-16 18 h28" style="stroke-width: 1.8" /></g></g>
+              <g class="pi" data-x="960" data-y="356" data-r="-5"><g class="rg"><rect class="pen fillbg" x="-48" y="-24" width="96" height="48" rx="3" /><path class="pen" d="M-48 -14 h96 M-48 14 h96 M-30 -24 v10 M-12 -24 v10 M6 -24 v10 M24 -24 v10 M-30 14 v10 M-12 14 v10 M6 14 v10 M24 14 v10" style="stroke-width: 1.8" /></g><text class="lbl mu" y="6" text-anchor="middle" font-size="17">.mp4</text></g>
+              <g class="pi" data-x="1020" data-y="276" data-r="12"><g class="rg"><path class="pen fillbg" d="M0 -26 L7 -8 L26 -8 L11 4 L17 23 L0 12 L-17 23 L-11 4 L-26 -8 L-7 -8 Z" /></g></g>
+              <g class="pi" data-x="700" data-y="252" data-r="9"><g class="rg"><path class="pen fillbg" d="M-16 -30 h32 v58 l-16 -12 l-16 12 Z" /></g></g>
+              <g class="pi" data-x="780" data-y="262" data-r="-12"><g class="rg"><rect class="pen fillbg" x="-38" y="-28" width="76" height="56" rx="3" /><path class="pen" d="M-38 18 L-12 -8 L8 10 L18 2 L38 20" style="stroke-width: 2" /><circle class="pen" cx="20" cy="-12" r="6" style="stroke-width: 2" /></g></g>
+              <g class="pi" data-x="1000" data-y="200" data-r="-6"><g class="rg"><rect class="pen fillbg" x="-28" y="-34" width="56" height="70" rx="5" /><rect class="pen fillbg" x="-12" y="-40" width="24" height="12" rx="3" /><path class="pen mu" d="M-16 -12 h32 M-16 0 h24 M-16 12 h30" style="stroke-width: 1.8" /></g></g>
+              <g class="pi" data-x="880" data-y="232" data-r="4"><g class="rg"><circle class="pen fillbg" r="27" /><path class="pen" d="M-27 0 h54 M0 -27 C -14 -14, -14 14, 0 27 M0 -27 C 14 -14, 14 14, 0 27" style="stroke-width: 1.8" /></g></g>
+              <!-- the photo magpie is after -->
+              <g id="photo" data-x="870" data-y="304" data-r="-9">
+                <g class="rg"><rect class="pen" x="-40" y="-30" width="80" height="60" rx="3" style="fill: url(#sunset)" /></g>
+                <circle cx="8" cy="-4" r="8" fill="#fff6d8" />
+                <path d="M-30 14 h22 M-6 20 h26" stroke="#ffcf9e" stroke-width="2" stroke-linecap="round" />
+              </g>
+              <g class="rg"><ellipse id="found" class="pen mg" cx="870" cy="304" rx="64" ry="50" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" style="stroke-width: 3.4" /></g>
+            </g>
+
+            <!-- magpie -->
+            <g id="bird" opacity="0">
+              <g id="birdflip">
+                <path class="fillink" d="M20 4 L84 -8 L86 0 L22 12 Z" />
+                <path d="M22 8 L84 -4" stroke="url(#mgline)" stroke-width="2.4" />
+                <path class="pen" d="M-4 15 l-3 13 M6 15 l1 13" style="stroke-width: 2.2" />
+                <ellipse cx="0" cy="0" rx="28" ry="17" class="fillbg pen" />
+                <path class="fillink" d="M-26 -6 C-14 -18 14 -18 28 -2 C14 -8 -8 -6 -26 -6 Z" />
+                <circle cx="-26" cy="-12" r="12" class="fillink" />
+                <circle cx="-30" cy="-14" r="2.6" fill="#fff" />
+                <path class="fillink" d="M-37 -14 L-52 -10 L-37 -6 Z" />
+                <g id="wing"><path d="M-4 -8 C2 -30 16 -40 30 -42 C24 -26 20 -12 16 -4 Z" fill="var(--ink)" stroke="url(#mgline)" stroke-width="3" /></g>
+              </g>
+            </g>
+          </svg>
+          <div class="capw" id="capw">
+            <div class="cap" id="cap"></div>
+            <p class="capsub" id="capsub"></p>
+          </div>
+          <div class="steps" id="steps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-film">
+        <h2 id="h-film"><span data-i18n="film.title">And for real</span></h2>
+        <p class="lead" data-i18n="film.lead">A screen recording of the app itself.</p>
+        <figure class="shot film" style="--r: 0.5deg">
           <video
             src="https://github.com/newdee/magpie/releases/download/v0.5.3/magpie-demo.mp4"
             poster="shots/files.png"
+            width="1480"
+            height="676"
             controls
             preload="none"
             playsinline
+            aria-label="magpie demo video"
+            data-i18n-label="a.film"
           ></video>
         </figure>
       </section>
 
-      <section class="stats">
-        <div><b>6</b><span data-i18n="stat.sources">search sources</span></div>
-        <div><b>100%</b><span data-i18n="stat.local">local indexing</span></div>
-        <div><b>~5ms</b><span data-i18n="stat.embed">to embed a query</span></div>
-        <div><b>3</b><span data-i18n="stat.platforms">desktop platforms</span></div>
+      <section aria-labelledby="h-what">
+        <h2 id="h-what"><span data-i18n="what.title">What it looks through</span></h2>
+        <ul class="notes" id="notes">
+          <li><svg viewBox="0 0 96 80" aria-hidden="true"><g class="rg"><path class="pen sk" pathLength="1" d="M10 22 h26 l8 8 h42 v40 h-76 Z" /><path class="pen sk" pathLength="1" d="M10 38 h76" /></g></svg><b data-i18n="what.f.t">Files</b><p data-i18n="what.f.d">Filenames and the text inside about 80 formats, PDF and Office. The matching passage is highlighted.</p></li>
+          <li><svg viewBox="0 0 96 80" aria-hidden="true"><g class="rg"><rect class="pen sk" pathLength="1" x="12" y="12" width="72" height="56" rx="3" /><path class="pen sk" pathLength="1" d="M12 58 L36 34 L54 50 L64 42 L84 60" /><circle class="pen sk" pathLength="1" cx="64" cy="28" r="7" /></g></svg><b data-i18n="what.i.t">Images</b><p data-i18n="what.i.d">Describe the picture in your own words, drop in a similar one, or search the text in it with OCR.</p></li>
+          <li><svg viewBox="0 0 96 80" aria-hidden="true"><g class="rg"><rect class="pen sk" pathLength="1" x="6" y="18" width="84" height="46" rx="3" /><path class="pen sk" pathLength="1" d="M6 28 h84 M6 54 h84" /><path class="pen red sk" pathLength="1" d="M42 34 l14 7 l-14 7 Z" /></g></svg><b data-i18n="what.v.t">Video scenes</b><p data-i18n="what.v.d">Find the shot, not just the file. The result shows the time range of the scene.</p></li>
+          <li><svg viewBox="0 0 96 80" aria-hidden="true"><g class="rg"><path class="pen sk" pathLength="1" d="M48 8 L57 30 L80 31 L62 45 L69 68 L48 55 L27 68 L34 45 L16 31 L39 30 Z" /></g></svg><b data-i18n="what.s.t">GitHub stars</b><p data-i18n="what.s.d">Your starred repositories, by name or by a line you remember from the README.</p></li>
+          <li><svg viewBox="0 0 96 80" aria-hidden="true"><g class="rg"><circle class="pen sk" pathLength="1" cx="48" cy="40" r="30" /><path class="pen sk" pathLength="1" d="M18 40 h60 M48 10 C 32 24, 32 56, 48 70 M48 10 C 64 24, 64 56, 48 70" /></g></svg><b data-i18n="what.w.t">Bookmarks and history</b><p data-i18n="what.w.d">Every profile of Chrome, Edge, Firefox and their relatives. One URL shows once.</p></li>
+          <li><svg viewBox="0 0 96 80" aria-hidden="true"><g class="rg"><rect class="pen sk" pathLength="1" x="22" y="12" width="52" height="62" rx="5" /><rect class="pen sk" pathLength="1" x="36" y="6" width="24" height="12" rx="3" /><path class="pen sk" pathLength="1" d="M32 34 h32 M32 46 h24 M32 58 h28" /></g></svg><b data-i18n="what.c.t">Clipboard</b><p data-i18n="what.c.d">Off until you turn it on. Passwords and keys in ordinary clips are masked.</p></li>
+        </ul>
+
+        <div class="margin" id="nums">
+          <span><b data-n="6">6</b><svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path class="pen mg sk" pathLength="1" d="M4 7 C 30 3, 60 10, 96 5" style="stroke-width: 4" /></svg><small data-i18n="num.src">search sources</small></span>
+          <span><b data-n="5" data-pre="~" data-post=" ms">~5 ms</b><svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path class="pen mg sk" pathLength="1" d="M4 6 C 34 10, 62 2, 96 7" style="stroke-width: 4" /></svg><small data-i18n="num.embed">to embed a query</small></span>
+          <span><b data-n="100" data-post="%">100%</b><svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path class="pen mg sk" pathLength="1" d="M4 8 C 28 2, 64 9, 96 4" style="stroke-width: 4" /></svg><small data-i18n="num.local">local indexing</small></span>
+          <span><b data-n="3">3</b><svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path class="pen mg sk" pathLength="1" d="M4 5 C 36 9, 60 3, 96 7" style="stroke-width: 4" /></svg><small data-i18n="num.plat">desktop platforms</small></span>
+        </div>
       </section>
 
-      <div id="tour"></div>
-      <section class="chapter" id="c1">
-        <header class="chapter-head">
-          <span class="num">01</span>
-          <h2 data-i18n="g1.title">Files, apps and saved items</h2>
-          <p data-i18n="g1.sub">Use <kbd>Tab</kbd> to switch between Local, Stars, Web and Clipboard.</p>
-        </header>
-        <div class="rows" id="g1"></div>
+      <section id="tour" aria-labelledby="h-tour">
+        <h2 id="h-tour"><span data-i18n="tour.title">Up close</span></h2>
+        <p class="lead" data-i18n="tour.lead">Every feature, with a screenshot of the real app.</p>
+
+        <section class="chapter" id="c1">
+          <header class="chap">
+            <span class="num">01</span>
+            <h3><span data-i18n="g1.title">Files, apps and saved items</span></h3>
+            <p data-i18n="g1.sub">Use <kbd>Tab</kbd> to switch between Local, Stars, Web and Clipboard.</p>
+          </header>
+          <div class="rows" id="g1"></div>
+        </section>
+
+        <section class="chapter" id="c2">
+          <header class="chap">
+            <span class="num">02</span>
+            <h3><span data-i18n="g2.title">Search by content</span></h3>
+            <p data-i18n="g2.sub">Describe an image or scene, or search for text recognized by OCR.</p>
+          </header>
+          <div class="rows" id="g2"></div>
+        </section>
+
+        <section class="chapter" id="c3">
+          <header class="chap">
+            <span class="num">03</span>
+            <h3><span data-i18n="g3.title">Commands in the search box</span></h3>
+            <p data-i18n="g3.sub">Type a calculation or a conversion. Press <kbd>Enter</kbd> to copy the answer.</p>
+          </header>
+          <div class="try" id="try">
+            <h4 data-i18n="try.title">Try the box</h4>
+            <p class="lead" data-i18n="try.lead">This box runs magpie's arithmetic and unit conversion, ported from its calculator. Type your own.</p>
+            <div class="palette">
+              <svg class="frame" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><rect x="0" y="0" width="100" height="100" rx="3" vector-effect="non-scaling-stroke" /></svg>
+              <label class="field">
+                <svg viewBox="0 0 28 28" aria-hidden="true"><g class="rg"><circle class="pen" cx="12" cy="12" r="8" /><path class="pen" d="M18 18 l7 7" /></g></svg>
+                <input id="q" type="text" autocomplete="off" spellcheck="false" value="3*(5+2)^2" aria-label="Search box" data-i18n-label="a.q" />
+              </label>
+              <div class="res" id="res" aria-live="polite"></div>
+              <span class="copied" id="copied" data-i18n="try.copied">copied!</span>
+            </div>
+            <div class="chips" id="chips">
+              <button type="button" style="--r: -2deg">3*(5+2)^2</button>
+              <button type="button" style="--r: 1.5deg">0xff + 1</button>
+              <button type="button" style="--r: -1deg">100 mb to gb</button>
+              <button type="button" style="--r: 2deg">32 f to c</button>
+              <button type="button" style="--r: -1.5deg">5 km to mi</button>
+              <button type="button" style="--r: 1deg">2^-1</button>
+            </div>
+          </div>
+          <div class="rows" id="g3"></div>
+        </section>
+
+        <section class="chapter" id="c4">
+          <header class="chap">
+            <span class="num">04</span>
+            <h3><span data-i18n="g4.title">Workspaces and shortcuts</span></h3>
+            <p data-i18n="g4.sub">Group the items you open together, run a script, or revisit an older bookmark.</p>
+          </header>
+          <div class="rows" id="g4"></div>
+        </section>
+
+        <section class="chapter" id="c7">
+          <header class="chap">
+            <span class="num">05</span>
+            <h3><span data-i18n="g6.title">MCP for AI assistants</span></h3>
+            <p data-i18n="g6.sub">Claude Code, Cursor and other MCP clients can search the same index through an optional local server.</p>
+          </header>
+          <div class="rows" id="g6"></div>
+        </section>
+
+        <section class="chapter" id="c5">
+          <header class="chap">
+            <span class="num">06</span>
+            <h3><span data-i18n="rest.title">More features and settings</span></h3>
+            <p data-i18n="rest.sub">File actions, system commands, and options for indexing and the search window.</p>
+          </header>
+          <label class="filter">
+            <svg viewBox="0 0 28 28" aria-hidden="true"><g class="rg"><circle class="pen" cx="12" cy="12" r="8" /><path class="pen" d="M18 18 l7 7" /></g></svg>
+            <input id="restq" type="search" autocomplete="off" spellcheck="false" placeholder="Filter these" data-i18n-ph="rest.filter" aria-label="Filter the feature list" data-i18n-label="a.filter" />
+          </label>
+          <dl class="rest" id="rest"></dl>
+          <p class="rest-none" id="rest-none" hidden data-i18n="rest.none">Nothing here matches. Try another word.</p>
+        </section>
       </section>
 
-      <section class="chapter" id="c2">
-        <header class="chapter-head">
-          <span class="num">02</span>
-          <h2 data-i18n="g2.title">Search by content</h2>
-          <p data-i18n="g2.sub">Describe an image or scene, or search for text recognized by OCR.</p>
-        </header>
-        <div class="rows" id="g2"></div>
-      </section>
-
-      <section class="chapter" id="c3">
-        <header class="chapter-head">
-          <span class="num">03</span>
-          <h2 data-i18n="g3.title">Commands in the search box</h2>
-          <p data-i18n="g3.sub">Type a calculation or a conversion. Press <kbd>Enter</kbd> to copy the answer.</p>
-        </header>
-        <div class="rows" id="g3"></div>
-      </section>
-
-      <section class="chapter" id="c4">
-        <header class="chapter-head">
-          <span class="num">04</span>
-          <h2 data-i18n="g4.title">Workspaces and shortcuts</h2>
-          <p data-i18n="g4.sub">Group the items you open together, run a script, or revisit an older bookmark.</p>
-        </header>
-        <div class="rows" id="g4"></div>
-      </section>
-
-      <section class="chapter" id="c7">
-        <header class="chapter-head">
-          <span class="num">05</span>
-          <h2 data-i18n="g6.title">MCP for AI assistants</h2>
-          <p data-i18n="g6.sub">Claude Code, Cursor and other MCP clients can search the same index through an optional local server.</p>
-        </header>
-        <div class="rows" id="g6"></div>
-      </section>
-
-      <section class="chapter" id="c5">
-        <header class="chapter-head">
-          <span class="num">06</span>
-          <h2 data-i18n="rest.title">More features and settings</h2>
-          <p data-i18n="rest.sub">File actions, system commands, and options for indexing and the search window.</p>
-        </header>
-        <dl class="rest" id="rest"></dl>
-      </section>
-
-      <section class="chapter privacy" id="c6">
-        <header class="chapter-head">
-          <span class="num">07</span>
-          <h2 data-i18n="g5.title">Indexing and privacy</h2>
-        </header>
-        <ul class="claims" id="g5"></ul>
+      <section class="chapter" id="c6" aria-labelledby="h-keep">
+        <h2 id="h-keep"><span data-i18n="g5.title">What it keeps to itself</span></h2>
+        <div class="lesson" id="lesson">
+          <figure>
+            <svg viewBox="0 0 240 150" aria-hidden="true"><g class="rg">
+              <path class="pen sk" pathLength="1" d="M40 44 h52 l12 12 h96 v80 h-160 Z" />
+              <path class="pen mg sk" pathLength="1" d="M92 96 l20 20 l40 -44" style="stroke-width: 5" />
+            </g></svg>
+            <figcaption data-claim="0"></figcaption>
+          </figure>
+          <figure>
+            <svg viewBox="0 0 240 150" aria-hidden="true"><g class="rg">
+              <rect class="pen sk" pathLength="1" x="50" y="40" width="140" height="86" rx="6" />
+              <path class="pen sk" pathLength="1" d="M30 134 h180" />
+              <path class="pen sk" pathLength="1" d="M150 30 C 150 14, 176 8, 184 22 C 200 16, 214 30, 206 42 C 216 50, 206 62, 194 60 L 160 60 C 146 60, 140 44, 150 30 Z" />
+              <path class="pen red sk" pathLength="1" d="M146 10 L214 70 M214 10 L146 70" style="stroke-width: 3.4" />
+            </g><text x="120" y="98" text-anchor="middle" font-size="26" class="lbl" data-i18n="k.offline">offline</text></svg>
+            <figcaption data-claim="1"></figcaption>
+          </figure>
+          <figure>
+            <svg viewBox="0 0 240 150" aria-hidden="true"><g class="rg">
+              <rect class="pen sk" pathLength="1" x="62" y="14" width="116" height="126" rx="4" />
+              <path class="pen mu sk" pathLength="1" d="M80 40 h80 M80 60 h70 M80 104 h80 M80 124 h56" style="stroke-width: 1.8" />
+              <path class="pen red sk" pathLength="1" d="M74 82 C 110 78, 140 86, 170 80" style="stroke-width: 3.4" />
+            </g><text x="120" y="88" text-anchor="middle" font-size="24" class="lbl mu" data-i18n="k.query">query</text></svg>
+            <figcaption data-claim="2"></figcaption>
+          </figure>
+          <figure>
+            <svg viewBox="0 0 240 150" aria-hidden="true"><g class="rg">
+              <rect class="pen sk" pathLength="1" x="40" y="44" width="160" height="70" rx="8" />
+            </g><text x="120" y="92" text-anchor="middle" font-size="36" class="lbl" style="letter-spacing: 4px">pw: ••••••</text>
+            <g class="rg"><path class="pen mg sk" pathLength="1" d="M52 120 C 100 128, 150 112, 192 122" style="stroke-width: 4" /></g></svg>
+            <figcaption data-claim="3"></figcaption>
+          </figure>
+          <figure>
+            <svg viewBox="0 0 240 150" aria-hidden="true"><g class="rg">
+              <path class="pen sk" pathLength="1" d="M44 56 L110 32 L176 56 L176 118 L110 142 L44 118 Z" />
+              <path class="pen sk" pathLength="1" d="M44 56 L110 80 L176 56 M110 80 V142" />
+              <circle class="pen mg sk fillbg" pathLength="1" cx="178" cy="112" r="24" style="stroke-width: 3.4" />
+              <path class="pen mg sk" pathLength="1" d="M167 112 l8 8 l14 -16" style="stroke-width: 3.4" />
+            </g></svg>
+            <figcaption data-claim="4"></figcaption>
+          </figure>
+        </div>
       </section>
 
       <section class="starchart" id="starchart" hidden>
@@ -146,17 +383,28 @@
         <div class="sc-plot" id="sc-plot"></div>
       </section>
 
-      <section class="closing">
-        <h2 data-i18n="close.title">Install magpie</h2>
-        <div class="cta">
-          <a class="btn primary" href="https://github.com/newdee/magpie/releases/latest" data-i18n="hero.download">Download</a>
-          <a class="btn ghost" href="https://github.com/newdee/magpie#readme" data-i18n="close.docs">Read the README</a>
-        </div>
-      </section>
+      <p class="closing" data-i18n="end.line">Next time you half-remember something, <i>press Alt+Space</i>.</p>
+      <div class="resources" style="margin-top: 30px">
+        <a class="resource" href="https://github.com/newdee/magpie/releases/latest">
+          <span><svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M6.5 10l5.5 5.5L17.5 10M4 20.5h16" /></svg><b data-i18n="hero.download">Download</b></span>
+          <svg class="st" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path d="M3 9 C 25 4, 55 12, 97 6" /></svg>
+        </a>
+        <a class="resource" href="https://github.com/newdee/magpie#readme">
+          <span><b data-i18n="end.readme">README</b></span>
+          <svg class="st" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path d="M3 7 C 30 11, 60 3, 97 8" /></svg>
+        </a>
+      </div>
+      <!-- Homebrew 6 needs the tap trusted before the install (README) -->
+      <div class="brew">
+        <code id="brewcmd">brew tap newdee/tap
+brew trust --tap newdee/tap
+brew install --cask newdee/tap/magpie</code>
+        <button type="button" id="brewcopy" data-i18n="end.copy">copy</button>
+      </div>
     </main>
 
     <footer>
-      <span data-i18n="footer.built">Built with Rust and Tauri</span>
+      <span data-i18n="footer.built">Built with Rust and Tauri</span> ·
       <a href="https://github.com/newdee/magpie">github.com/newdee/magpie</a>
     </footer>
 

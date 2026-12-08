@@ -1,19 +1,72 @@
 // Website copy in English and Simplified Chinese.
+// Every Chinese character used here must exist in docs/fonts/MagpieKai.woff2.
+// After changing Chinese copy, run `uv run scripts/site-fonts.py --check`; if it
+// lists characters, rebuild the fonts with `--src <folder of source fonts>`.
 window.CONTENT = {
   en: {
-    "page.title": "magpie · Desktop search and app launcher",
+    "page.title": "magpie · Find what you forgot",
+    "nav.how": "How it works",
     "nav.tour": "Features",
-    "hero.eyebrow": "Local search · Open source",
-    "stat.sources": "search sources",
-    "stat.local": "local indexing",
-    "stat.embed": "to embed a query",
-    "stat.platforms": "desktop platforms",
+    "nav.try": "Try it",
     "nav.download": "Download",
-    "hero.title": "Desktop search with magpie",
-    "hero.lede": "Press Alt+Space to find files, screenshots, video scenes, starred GitHub repositories, browser pages and clipboard history, or to launch an app. Search by name or by what you remember about the content. Indexing and search run on your computer.",
+    "hero.tag": "desktop search · app launcher",
+    "hero.title": null, // kept from the markup: it carries the drawn circle
+    "hero.sub": "Press <kbd>Alt+Space</kbd>. Search by name, or by what you remember.",
+    "hero.by": "Files, screenshots, video scenes, starred GitHub repositories, browser pages and the clipboard, in one box. It launches apps too. Indexing and search run on your computer.<small>Free · MIT · Windows / macOS / Linux</small>",
     "hero.download": "Download",
-    "hero.source": "View source",
-    "hero.meta": "Free · MIT · Windows / macOS / Linux",
+    "hero.source": "Source",
+    "hero.hint": "keep scrolling",
+    "how.title": "How it goes",
+    "how.bound": "all of this, on your computer",
+    "how.think": "a sunset… last month?",
+    "how.row1": "Pictures/screenshots · 94% alike",
+    "how.row2": "drone-coast.mp4 · the scene at 3:24",
+    "how.query": "sunset over the sea",
+    "caps": [
+      ["You remember it. Roughly.", "A sunset photo, maybe from last month. Not the name, not the folder."],
+      ["Press Alt+Space.", "The search box opens over whatever you are doing."],
+      ["Say what you remember.", "Words for the picture, a line from the text, or a similar image dropped in."],
+      ["magpie looks through everything.", "Files, images, video scenes, stars, bookmarks and the clipboard, in one index."],
+      ["Found it.", "Indexing and search ran on your computer. The models work offline."]
+    ],
+    "film.title": "And for real",
+    "film.lead": "A screen recording of the app itself.",
+    "what.title": "What it looks through",
+    "what.f.t": "Files",
+    "what.f.d": "Filenames and the text inside about 80 formats, PDF and Office. The matching passage is highlighted.",
+    "what.i.t": "Images",
+    "what.i.d": "Describe the picture in your own words, drop in a similar one, or search the text in it with OCR.",
+    "what.v.t": "Video scenes",
+    "what.v.d": "Find the shot, not just the file. The result shows the time range of the scene.",
+    "what.s.t": "GitHub stars",
+    "what.s.d": "Your starred repositories, by name or by a line you remember from the README.",
+    "what.w.t": "Bookmarks and history",
+    "what.w.d": "Every profile of Chrome, Edge, Firefox and their relatives. One URL shows once.",
+    "what.c.t": "Clipboard",
+    "what.c.d": "Off until you turn it on. Passwords and keys in ordinary clips are masked.",
+    "num.src": "search sources",
+    "num.embed": "to embed a query",
+    "num.local": "local indexing",
+    "num.plat": "desktop platforms",
+    "tour.title": "Up close",
+    "tour.lead": "Every feature, with a screenshot of the real app.",
+    "try.title": "Try the box",
+    "try.lead": "This box runs magpie's arithmetic and unit conversion, ported from its calculator. Type your own.",
+    "try.copied": "copied!",
+    "try.enter": "Enter copies the result",
+    "try.none": "Not a calculation. In magpie this would search your files, stars, pages and clipboard.",
+    "rest.filter": "Filter these, the way magpie would: pdf, clipboard, timer…",
+    "rest.none": "Nothing here matches. Try another word.",
+    "k.offline": "offline",
+    "k.query": "query",
+    "end.line": "Next time you half-remember something, <i>press Alt+Space</i>.",
+    "end.readme": "README",
+    "end.copy": "copy",
+    "end.copied": "copied!",
+    "a.how": "How magpie finds a file",
+    "a.q": "Search box",
+    "a.film": "magpie demo video",
+    "a.filter": "Filter the feature list",
     "g1.title": "Files, apps and saved items",
     "g1.sub": "Use <kbd>Tab</kbd> to switch between Local, Stars, Web and Clipboard.",
     "g2.title": "Search by content",
@@ -26,27 +79,76 @@ window.CONTENT = {
     "g6.sub": "Claude Code, Cursor and other MCP clients can search the same index through an optional local server.",
     "rest.title": "More features and settings",
     "rest.sub": "File actions, system commands, and options for indexing and the search window.",
-    "g5.title": "Indexing and privacy",
+    "g5.title": "What it keeps to itself",
     "stars.title": "GitHub star history",
     "stars.cta": "View on GitHub",
-    "close.title": "Install magpie",
-    "close.docs": "Read the README",
+    "stars.aria": "{n} stars since {d}",
     "footer.built": "Built with Rust and Tauri"
   },
   zh: {
-    "page.title": "magpie · 桌面搜索和应用启动器",
+    "page.title": "magpie · 找回忘了的东西",
+    "nav.how": "怎么找",
     "nav.tour": "功能介绍",
-    "hero.eyebrow": "本机搜索 · 开源",
-    "stat.sources": "个搜索来源",
-    "stat.local": "本机索引",
-    "stat.embed": "生成查询向量",
-    "stat.platforms": "个桌面平台",
+    "nav.try": "试一试",
     "nav.download": "下载",
-    "hero.title": "用 magpie 搜索本机内容",
-    "hero.lede": "按 Alt+Space 打开 magpie，查找文件、截图、视频镜头、加星的 GitHub 仓库、浏览器页面或剪贴板历史，也可以直接启动应用。可以按名称搜，也可以描述记得的内容。索引和搜索都在本机运行。",
+    "hero.tag": "桌面搜索 · 应用启动器",
+    "hero.title": "找回<em>忘了<svg viewBox=\"0 0 100 60\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><ellipse pathLength=\"1\" cx=\"50\" cy=\"31\" rx=\"48\" ry=\"27\" transform=\"rotate(-3 50 31)\"/></svg></em>的东西",
+    "hero.sub": "按 <kbd>Alt+Space</kbd>，按名字搜，或者说出你记得的样子。",
+    "hero.by": "文件、截图、视频镜头、加星的 GitHub 仓库、浏览器页面和剪贴板，都在一个搜索框里，也能直接启动应用。索引和搜索都在本机运行。<small>免费 · MIT · Windows / macOS / Linux</small>",
     "hero.download": "下载",
-    "hero.source": "查看源码",
-    "hero.meta": "免费 · MIT · Windows / macOS / Linux",
+    "hero.source": "源码",
+    "hero.hint": "往下滚",
+    "how.title": "一次查找的经过",
+    "how.bound": "这一切都在你的电脑上",
+    "how.think": "日落……上个月？",
+    "how.row1": "图片/截图 · 相似度 94%",
+    "how.row2": "drone-coast.mp4 · 3:24 那个镜头",
+    "how.query": "海边的日落",
+    "caps": [
+      ["你记得它，大概记得。", "一张日落照片，好像是上个月的。名字和文件夹都想不起来。"],
+      ["按 Alt+Space。", "搜索框出现在你正在用的窗口上面。"],
+      ["说出你记得的样子。", "可以描述画面、输入正文里的一句话，或者拖入一张相似的图。"],
+      ["magpie 翻遍所有地方。", "文件、图片、视频镜头、收藏、书签和剪贴板，都在同一份索引里。"],
+      ["找到了。", "索引和搜索都在你的电脑上完成，模型离线运行。"]
+    ],
+    "film.title": "真机演示",
+    "film.lead": "这一段是 magpie 本身的录屏。",
+    "what.title": "它会翻哪些地方",
+    "what.f.t": "文件",
+    "what.f.d": "文件名，以及约 80 种文本格式和 PDF、Office 文档的正文。命中的段落会高亮。",
+    "what.i.t": "图片",
+    "what.i.d": "用自己的话描述画面，拖入一张相似的图，或者用 OCR 搜图里的文字。",
+    "what.v.t": "视频镜头",
+    "what.v.d": "找到的是镜头，不只是文件。结果会标出镜头的时间范围。",
+    "what.s.t": "GitHub 收藏",
+    "what.s.d": "加过星的仓库，可以按名字找，也可以输入 README 里记得的一句话。",
+    "what.w.t": "书签和浏览历史",
+    "what.w.d": "Chrome、Edge、Firefox 及其衍生浏览器的每个用户配置。同一网址只显示一次。",
+    "what.c.t": "剪贴板",
+    "what.c.d": "默认关闭，开启后才记录。普通条目里的密码和密钥会打码。",
+    "num.src": "个搜索来源",
+    "num.embed": "生成查询向量",
+    "num.local": "本机索引",
+    "num.plat": "个桌面平台",
+    "tour.title": "凑近看",
+    "tour.lead": "每个功能都配了真机截图。",
+    "try.title": "试试这个搜索框",
+    "try.lead": "这个框里的算术和单位换算移植自 magpie 的计算器，可以自己输入。",
+    "try.copied": "已复制！",
+    "try.enter": "按回车复制结果",
+    "try.none": "这不是算式。在 magpie 里，它会去搜你的文件、收藏、网页和剪贴板。",
+    "rest.filter": "像 magpie 一样筛一筛：pdf、剪贴板、农历……",
+    "rest.none": "没有匹配的条目，换个词试试。",
+    "k.offline": "离线",
+    "k.query": "搜索词",
+    "end.line": "下次只记得一半的时候，<i>按 Alt+Space</i>。",
+    "end.readme": "使用说明",
+    "end.copy": "复制",
+    "end.copied": "已复制！",
+    "a.how": "magpie 如何找到一个文件",
+    "a.q": "搜索框",
+    "a.film": "magpie 演示视频",
+    "a.filter": "筛选功能列表",
     "g1.title": "文件、应用和收藏",
     "g1.sub": "按 <kbd>Tab</kbd> 在本地、Stars、Web 和剪贴板之间切换。",
     "g2.title": "按内容搜索",
@@ -59,11 +161,10 @@ window.CONTENT = {
     "g6.sub": "开启本机 MCP 服务后，Claude Code、Cursor 等客户端可以查询同一份索引。",
     "rest.title": "其他功能和设置",
     "rest.sub": "文件操作、系统命令，以及索引和搜索窗口的设置。",
-    "g5.title": "索引和隐私",
+    "g5.title": "它守住的东西",
     "stars.title": "GitHub Star 趋势",
     "stars.cta": "在 GitHub 上查看",
-    "close.title": "安装 magpie",
-    "close.docs": "阅读使用说明",
+    "stars.aria": "自 {d} 起共 {n} 颗星",
     "footer.built": "使用 Rust 和 Tauri 构建"
   }
 };
@@ -73,6 +174,12 @@ window.FEATURES = {
   g1: [
     {
       img: "files.png",
+      size: [1480, 676],
+      // red-pen notes over the screenshot, in its own pixel coordinates
+      note: {
+        marks: '<path d="M960 -70 C 900 -40, 760 60, 640 230"/><path d="M612 210 L640 232 L652 198"/><ellipse cx="570" cy="252" rx="62" ry="30"/>',
+        texts: [{ x: 1470, y: -64, end: true, en: "the passage that matched", zh: "命中的那一段" }]
+      },
       tag: "Local files",
       tagZh: "本地文件",
       en: {
@@ -86,6 +193,7 @@ window.FEATURES = {
     },
     {
       img: "apps.png",
+      size: [1480, 364],
       tag: "App launcher",
       tagZh: "应用启动",
       en: {
@@ -99,6 +207,11 @@ window.FEATURES = {
     },
     {
       img: "stars.png",
+      size: [1480, 884],
+      note: {
+        marks: '<ellipse cx="1306" cy="44" rx="168" ry="34"/><path d="M1040 -70 C 1110 -60, 1160 -20, 1170 20"/><path d="M1146 2 L1170 24 L1186 -6"/>',
+        texts: [{ x: 1020, y: -62, end: true, en: "by match, by date starred, by stars", zh: "按相关度、加星时间、星数排序" }]
+      },
       tag: "GitHub stars",
       tagZh: "GitHub Stars",
       en: {
@@ -112,6 +225,7 @@ window.FEATURES = {
     },
     {
       img: "web.png",
+      size: [1480, 780],
       tag: "Bookmarks + history",
       tagZh: "浏览器数据",
       en: {
@@ -125,6 +239,7 @@ window.FEATURES = {
     },
     {
       img: "clipboard.png",
+      size: [1480, 830],
       tag: "Clipboard",
       tagZh: "剪贴板",
       en: {
@@ -138,6 +253,7 @@ window.FEATURES = {
     },
     {
       img: "clip-image.png",
+      size: [1480, 364],
       tag: "Copied images",
       tagZh: "剪贴板图片",
       en: {
@@ -151,6 +267,11 @@ window.FEATURES = {
     },
     {
       img: "videos.png",
+      size: [1480, 468],
+      note: {
+        marks: '<ellipse cx="96" cy="252" rx="78" ry="30"/><path d="M420 -60 C 340 -30, 240 120, 170 236"/><path d="M160 204 L168 240 L196 220"/>',
+        texts: [{ x: 440, y: -56, en: "Enter plays from here", zh: "按回车从这里播放" }]
+      },
       tag: "Video scenes",
       tagZh: "视频镜头",
       en: {
@@ -166,6 +287,14 @@ window.FEATURES = {
   g2: [
     {
       img: "images.png",
+      size: [1480, 780],
+      note: {
+        marks: '<path d="M120 -60 C 150 -20, 190 40, 210 80"/><path d="M186 62 L210 84 L222 54"/><path d="M1300 -64 C 1330 -10, 1340 90, 1336 180"/><path d="M1316 156 L1336 184 L1354 156"/>',
+        texts: [
+          { x: 40, y: -72, en: "a photo like the one you want", zh: "一张差不多的照片" },
+          { x: 1460, y: -76, end: true, en: "how alike", zh: "有多像" }
+        ]
+      },
       tag: "Images",
       tagZh: "图片",
       en: {
@@ -179,6 +308,7 @@ window.FEATURES = {
     },
     {
       img: "ocr.png",
+      size: [1480, 364],
       tag: "Text in images",
       tagZh: "图片 OCR",
       en: {
@@ -192,6 +322,7 @@ window.FEATURES = {
     },
     {
       img: "ocr-video.png",
+      size: [1480, 364],
       tag: "Text in videos",
       tagZh: "视频 OCR",
       en: {
@@ -205,6 +336,7 @@ window.FEATURES = {
     },
     {
       img: "crosslang.png",
+      size: [1480, 884],
       tag: "Any language",
       tagZh: "跨语言",
       en: {
@@ -218,6 +350,7 @@ window.FEATURES = {
     },
     {
       img: "preview.png",
+      size: [2224, 754],
       tag: "Preview",
       tagZh: "预览",
       en: {
@@ -233,6 +366,7 @@ window.FEATURES = {
   g3: [
     {
       img: "calc.png",
+      size: [1480, 362],
       tag: "Calculator",
       tagZh: "计算器",
       en: {
@@ -246,6 +380,7 @@ window.FEATURES = {
     },
     {
       img: "color.png",
+      size: [1480, 362],
       tag: "Generators",
       tagZh: "生成工具",
       en: {
@@ -259,6 +394,7 @@ window.FEATURES = {
     },
     {
       img: "bang.png",
+      size: [1480, 364],
       tag: "Web shortcuts",
       tagZh: "网页快捷词",
       en: {
@@ -272,6 +408,7 @@ window.FEATURES = {
     },
     {
       img: "emoji.png",
+      size: [1480, 446],
       tag: "Emoji",
       tagZh: "表情",
       en: {
@@ -287,6 +424,7 @@ window.FEATURES = {
   g4: [
     {
       img: "recall.png",
+      size: [1480, 468],
       tag: "From long ago",
       tagZh: "旧收藏",
       en: {
@@ -300,6 +438,7 @@ window.FEATURES = {
     },
     {
       img: "workspace.png",
+      size: [2224, 754],
       tag: "Workspaces",
       tagZh: "工作现场",
       en: {
@@ -333,6 +472,7 @@ window.FEATURES = {
     },
     {
       img: "tips.png",
+      size: [1480, 282],
       tag: "Tips",
       tagZh: "操作提示",
       en: {
