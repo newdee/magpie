@@ -13,7 +13,13 @@ Contract:
 - `uv run scripts/site-fonts.py --check` needs no sources: it exits 1 and lists
   the characters if the copy uses a Chinese character MagpieKai lacks. Run it
   after changing Chinese copy; a missing character falls back to the system's
-  Kaiti, which still reads but no longer matches.
+  Kaiti, which still reads but no longer matches. It also exits 1 if MagpieKai
+  still carries one of LXGW WenKai's Reserved Font Names in a name record.
+- The cut MagpieKai is renamed inside (KAI_RENAMED_IDS), not only in CSS. LXGW
+  WenKai reserves 霞鹜, 落霞孤鹜 and LXGW (OFL 1.1 §3). Its README lets web-font
+  subsets keep the name on Google Fonts or ZSFT and asks other platforms to
+  confirm with the author; a renamed subset needs no confirmation. The
+  copyright and licence records stay.
 - Sources (all SIL OFL 1.1): Caveat and Newsreader from Google Fonts' GitHub,
   LXGW WenKai from github.com/lxgw/LxgwWenKai releases.
 """
@@ -29,6 +35,14 @@ DOCS = Path(__file__).resolve().parent.parent / "docs"
 FONTS = DOCS / "fonts"
 COPY_FILES = ("index.html", "content.js", "site.js")
 KAI_OUT = FONTS / "MagpieKai.woff2"
+KAI_NAME = "MagpieKai"
+# name records that carry the font's name: family, unique ID, full name,
+# PostScript name, typographic family
+KAI_RENAMED_IDS = (1, 3, 4, 6, 16)
+# LXGW WenKai's Reserved Font Names, as its README lists them
+RESERVED_NAMES = ("霞鹜", "霞鶩", "落霞孤鹜", "落霞孤鶩", "LXGW")
+# records that must keep the original names: copyright, licence, licence URL
+KEPT_IDS = (0, 13, 14)
 
 # The unicode-range MagpieKai is declared with in style.css: CJK punctuation,
 # unified ideographs, full-width forms.
@@ -46,7 +60,9 @@ def copy_chars() -> set[str]:
     return {ch for ch in text if is_cjk(ch)}
 
 
-def cut(src: Path, out: Path, *, text: str | None = None, unicodes: str | None = None) -> None:
+def cut(
+    src: Path, out: Path, *, text: str | None = None, unicodes: str | None = None, rename: str | None = None
+) -> None:
     opts = subset.Options()
     opts.flavor = "woff2"
     opts.layout_features = ["*"]
@@ -55,6 +71,10 @@ def cut(src: Path, out: Path, *, text: str | None = None, unicodes: str | None =
     subsetter = subset.Subsetter(opts)
     subsetter.populate(text=text or "", unicodes=subset.parse_unicodes(unicodes) if unicodes else [])
     subsetter.subset(font)
+    if rename:
+        for record in font["name"].names:
+            if record.nameID in KAI_RENAMED_IDS:
+                record.string = rename
     font.flavor = "woff2"
     font.save(out)
     print(f"{out.relative_to(DOCS.parent)}: {out.stat().st_size:,} bytes")
@@ -68,12 +88,21 @@ def build(src_dir: Path) -> None:
     FONTS.mkdir(exist_ok=True)
     cut(sources["Caveat.ttf"], FONTS / "Caveat.woff2", unicodes=LATIN)
     cut(sources["Newsreader.ttf"], FONTS / "Newsreader.woff2", unicodes=LATIN)
-    cut(sources["WenKai-Medium.ttf"], KAI_OUT, text="".join(sorted(copy_chars())))
+    cut(sources["WenKai-Medium.ttf"], KAI_OUT, text="".join(sorted(copy_chars())), rename=KAI_NAME)
 
 
 def missing_chars() -> list[str]:
     covered = set(TTFont(KAI_OUT).getBestCmap())
     return sorted(ch for ch in copy_chars() if ord(ch) not in covered)
+
+
+def reserved_name_records() -> list[str]:
+    """MagpieKai's name records, other than copyright and licence, that use a Reserved Font Name."""
+    return [
+        f"name {r.nameID}: {r.toUnicode()}"
+        for r in TTFont(KAI_OUT)["name"].names
+        if r.nameID not in KEPT_IDS and any(n in r.toUnicode() for n in RESERVED_NAMES)
+    ]
 
 
 def main() -> int:
@@ -85,10 +114,14 @@ def main() -> int:
     if args.src:
         build(args.src)
     gaps = missing_chars()
+    reserved = reserved_name_records()
     if gaps:
         print(f"MagpieKai lacks {len(gaps)} character(s) the copy uses: {''.join(gaps)}", file=sys.stderr)
+    if reserved:
+        print(f"MagpieKai still uses a Reserved Font Name: {'; '.join(reserved)}", file=sys.stderr)
+    if gaps or reserved:
         return 1
-    print(f"MagpieKai covers all {len(copy_chars())} Chinese characters of the copy")
+    print(f"MagpieKai covers all {len(copy_chars())} Chinese characters of the copy, and is renamed {KAI_NAME}")
     return 0
 
 
