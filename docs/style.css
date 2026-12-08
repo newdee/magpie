@@ -1162,9 +1162,11 @@ footer {
 .rail-chapter.active::before {
   background: var(--red);
 }
+/* number and name in two columns: a long name wraps under itself, not under the number */
 .rail-link {
-  display: block;
+  display: flex;
   padding: 4px 0;
+  text-wrap: pretty; /* no lone character on the last line */
   font: 700 21px/1.1 var(--hand);
   color: var(--muted);
   text-decoration: none;
@@ -1174,24 +1176,30 @@ footer {
   color: var(--ink);
 }
 .rail-num {
-  display: inline-block;
-  min-width: 24px;
+  flex: none;
+  width: 24px;
   color: var(--red);
 }
 /* Only the chapter you're in unfolds; every link at once would out-weigh the
-   page. The cap only has to clear the longest chapter (7 links). */
+   page. The cap only has to clear the longest chapter (7 links). A folded
+   chapter's links leave the tab order once the fold has run; an open one's
+   return at once. */
 .rail-subs {
   max-height: 0;
   opacity: 0;
   overflow: hidden;
-  transition: max-height 0.32s ease, opacity 0.25s ease;
+  visibility: hidden;
+  transition: max-height 0.32s ease, opacity 0.25s ease, visibility 0s 0.32s;
 }
 .rail-chapter.active .rail-subs {
   max-height: 360px;
   opacity: 1;
+  visibility: visible;
+  transition: max-height 0.32s ease, opacity 0.25s ease;
 }
 .rail-sub {
   display: block;
+  text-wrap: pretty;
   padding: 2px 0 2px 24px;
   font-size: 13px;
   line-height: 1.35;
