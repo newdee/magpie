@@ -28,6 +28,8 @@ import {
   todayText,
   type TodayLine,
 } from "./extras";
+import { DEFAULT_THEME, THEME_GROUPS, THEME_LABEL, isTheme, type Theme } from "./themes";
+import { auroraTokens, hourOfDay } from "./aurora";
 import { currentLang, loadLangPref, resolveLang, setLang, t, tf, type LangPref } from "./i18n";
 import "./App.css";
 
@@ -850,13 +852,6 @@ const WEB_SCOPES: { id: WebScope; label: string }[] = [
   { id: "history", label: "history" },
 ];
 
-type Theme = "auto" | "light" | "dark" | "paper" | "paper-dark";
-const THEMES: Theme[] = ["auto", "light", "dark", "paper", "paper-dark"];
-/// A fresh install, or a saved value that is not a theme, gets Paper Dark:
-/// black and cinnabar, the colours of the app icon. Anyone who has run magpie
-/// since themes arrived has a choice saved ("auto" if they never picked one).
-const DEFAULT_THEME: Theme = "paper-dark";
-
 const HF_ENDPOINTS: { url: string; label: string }[] = [
   { url: "https://huggingface.co", label: "huggingface.co" },
   { url: "https://hf-mirror.com", label: "hf-mirror.com (China)" },
@@ -1067,8 +1062,8 @@ export default function App() {
     return saved && SCOPES.some((s) => s.id === saved) ? saved : "all";
   });
   const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem("magpie.theme") as Theme | null;
-    return saved && THEMES.includes(saved) ? saved : DEFAULT_THEME;
+    const saved = localStorage.getItem("magpie.theme");
+    return isTheme(saved) ? saved : DEFAULT_THEME;
   });
   const [langPref, setLangPref] = useState<LangPref>(loadLangPref);
   const [pinyinOn, setPinyinOn] = useState(
@@ -1217,6 +1212,52 @@ export default function App() {
       document.documentElement.dataset.theme = theme;
     }
     localStorage.setItem("magpie.theme", theme);
+  }, [theme]);
+
+  // aurora: the hour's colours on <html>, renewed each minute (the hue turns
+  // 162° in six hours at most, under half a degree a minute); the rim glow
+  // follows the pointer over the panel and the input pulses on each keystroke.
+  // Leaving aurora takes every inline token off again, so the next theme's
+  // [data-theme] block shows through.
+  useEffect(() => {
+    if (theme !== "aurora") return;
+    const root = document.documentElement;
+    const tokens = Object.keys(auroraTokens(0));
+    const paint = () => {
+      for (const [k, v] of Object.entries(auroraTokens(hourOfDay(new Date())))) root.style.setProperty(k, v);
+    };
+    paint();
+    const tick = window.setInterval(paint, 60_000);
+    const panel = () => document.querySelector<HTMLElement>(".panel");
+    const onMove = (e: PointerEvent) => {
+      const p = panel();
+      if (!p) return;
+      const r = p.getBoundingClientRect();
+      p.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      p.style.setProperty("--my", `${e.clientY - r.top}px`);
+      p.style.setProperty("--glow", "1");
+    };
+    const onLeave = () => panel()?.style.setProperty("--glow", "0");
+    const onInput = (e: Event) => {
+      const p = panel();
+      if (!p || !(e.target instanceof HTMLInputElement) || !e.target.classList.contains("query")) return;
+      p.classList.remove("typing-pulse");
+      void p.offsetWidth; // restart the animation
+      p.classList.add("typing-pulse");
+    };
+    document.addEventListener("pointermove", onMove);
+    document.documentElement.addEventListener("pointerleave", onLeave);
+    document.addEventListener("input", onInput, true);
+    return () => {
+      window.clearInterval(tick);
+      for (const k of tokens) root.style.removeProperty(k);
+      document.removeEventListener("pointermove", onMove);
+      document.documentElement.removeEventListener("pointerleave", onLeave);
+      document.removeEventListener("input", onInput, true);
+      const p = panel();
+      p?.classList.remove("typing-pulse");
+      for (const k of ["--mx", "--my", "--glow"]) p?.style.removeProperty(k);
+    };
   }, [theme]);
 
   // query-box extras: inline calculator, bang web shortcuts, emoji lookup.
@@ -4147,19 +4188,40 @@ export default function App() {
               <>
                 <p className="set-eyebrow">{t("Appearance & behavior")}</p>
                 <div className="set-group">
-                  <div className="set-row">
+                  <div className="set-row stack">
                     <div className="set-label">
                       <span className="set-name">{t("Theme")}</span>
                     </div>
-                    <div className="pill-row">
-                      {THEMES.map((th) => (
-                        <button
-                          key={th}
-                          className={`source ${theme === th ? "active" : ""}`}
-                          onClick={() => setTheme(th)}
-                        >
-                          {t(th)}
-                        </button>
+                    {/* each swatch draws itself in its own theme's tokens */}
+                    <div className="swatch-groups">
+                      {THEME_GROUPS.map((g) => (
+                        <div className="swatch-group" key={g.label}>
+                          <span className="swatch-group-name">{t(g.label)}</span>
+                          <div className="swatch-list">
+                            {g.themes.map((th) => (
+                              <button
+                                key={th}
+                                className={`swatch ${theme === th ? "active" : ""}`}
+                                aria-pressed={theme === th}
+                                onClick={() => setTheme(th)}
+                              >
+                                {th === "auto" ? (
+                                  <span className="swatch-mini auto">
+                                    <span data-theme="light" />
+                                    <span data-theme="dark" />
+                                  </span>
+                                ) : (
+                                  <span className="swatch-mini" data-theme={th}>
+                                    <i />
+                                    <i />
+                                    <b />
+                                  </span>
+                                )}
+                                <span className="swatch-name">{t(THEME_LABEL[th])}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       ))}
                     </div>
                   </div>

@@ -1,9 +1,17 @@
-/* magpie palette — frosted (OS acrylic behind a translucent panel). Four
-   palettes, one accent each, and auto, which picks light or dark by the
-   system; a fresh install starts in Paper Dark, whose cinnabar is the app
-   icon's star (DEFAULT_THEME in App.tsx) */
+/* magpie palette — frosted (OS acrylic behind a translucent panel). Seventeen
+   palettes (THEMES in themes.ts), one accent each, and auto, which picks light
+   or dark by the system; a fresh install starts in Paper Dark, whose cinnabar
+   is the app icon's star.
 
-:root {
+   A theme is a [data-theme] block that sets every colour token, so it works on
+   any element: <html> carries the chosen theme, and each swatch in Settings
+   carries its own and draws itself from the same tokens. Contrast standard,
+   over a black and over a white desktop: text, dim, accent, error and added
+   4.5:1, faint 3:1, on-accent on accent 4.5:1, text on the selected row 4.5:1
+   (ink: 7:1 for text, dim and accent). themes.e2e.ts checks every theme. */
+
+:root,
+[data-theme="dark"] {
   /* dark: the base tokens, for forced dark and for auto on a dark system.
      At 0.62 a white desktop showed through enough to pull
      the panel to mid-grey: hints 1.0:1, secondary text 2.1:1. At 0.9 every
@@ -23,13 +31,23 @@
   --on-accent: #1a1408;
   --error: #e5716a;
   --added: #5fbf73;
+  /* the window owns the corner radius, no theme sets it: macOS draws the
+     frosted backdrop at 14px (windowEffects.radius in tauri.conf.json) and
+     App.tsx sets it inline to the window's corners on Windows (#16) */
   --radius: 14px;
+  --font-ui: "Segoe UI Variable Text", -apple-system, "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
 }
 
+/* the second and third accents of the effect themes; one accent elsewhere */
+[data-theme] {
+  --accent2: var(--accent);
+  --accent3: var(--accent2);
+}
+
 /* with no data-theme (auto) the tokens follow the system; data-theme="light"
-   forces light, "dark" keeps the base tokens above, and the two paper themes
-   below replace every token. Light panels are more opaque still (0.97): the OS
+   forces light, "dark" keeps the base tokens above, and every other theme
+   below replaces every token. Light panels are more opaque still (0.97): the OS
    blur behind is dark, and at 0.68 it pulled the light panel down to grey,
    the hints to 1.7:1. At 0.97 the inks hold their contrast (text and accent
    4.5:1, hints 3:1) over a black or a white desktop. */
@@ -53,7 +71,7 @@
   }
 }
 
-:root[data-theme="light"] {
+[data-theme="light"] {
   --bg: rgba(248, 248, 250, 0.97);
   --bg-fallback: rgba(248, 248, 250, 0.98);
   --border: rgba(0, 0, 0, 0.09);
@@ -77,7 +95,7 @@
    reads at 4.5:1 or more and the faint hints at 3:1 (WCAG AA) whether the
    desktop behind is black or white. The faint ink is a shade darker (lighter
    at night) than keepane's line colour to hold that. */
-:root[data-theme="paper"] {
+[data-theme="paper"] {
   --bg: rgba(240, 231, 210, 0.97);
   --bg-fallback: rgba(240, 231, 210, 0.99);
   --border: rgba(51, 48, 42, 0.12);
@@ -95,7 +113,7 @@
   --added: #046641;
 }
 
-:root[data-theme="paper-dark"] {
+[data-theme="paper-dark"] {
   --bg: rgba(23, 23, 22, 0.97);
   --bg-fallback: rgba(23, 23, 22, 0.99);
   --border: rgba(206, 202, 190, 0.09);
@@ -113,6 +131,407 @@
   --added: #2b9870;
 }
 
+/* The thirteen added 2026-12-10, from the demo that proposed them; borders
+   and soft fills derive from the text and accent inks (0.09 / 0.18 / 0.07 /
+   0.05 of text, 0.09 / 0.3 of accent).
+   neon, plasma: night colours with a glow / a turning ring (effects below).
+   fjord, mist: low saturation, a blue-grey night and a grey-green day.
+   volt, blush: lime on charcoal, coral on peach.
+   ink: black and white, text, dim and accent 7:1 or more (WCAG AAA).
+   navy: gold on navy, serif result titles.
+   phosphor: a green terminal, all monospace; seventies: cream and caramel
+   with a three-colour stripe. glass, glass-light: a thinner panel (0.7) with
+   rim highlights. aurora: these are its midnight colours; aurora.ts replaces
+   them with the hour's every minute. */
+[data-theme="neon"] {
+  --bg: rgba(14, 10, 28, 0.93);
+  --bg-fallback: rgba(14, 10, 28, 0.99);
+  --border: rgba(241, 236, 255, 0.09);
+  --border-strong: rgba(241, 236, 255, 0.18);
+  --text: #f1ecff;
+  --text-dim: #b9afd9;
+  --text-faint: #8a80b0;
+  --row-hover: rgba(241, 236, 255, 0.07);
+  --field-bg: rgba(241, 236, 255, 0.05);
+  --accent: #3ef0ff;
+  --accent-soft: rgba(62, 240, 255, 0.09);
+  --accent-border: rgba(62, 240, 255, 0.3);
+  --on-accent: #04161a;
+  --error: #ff6b95;
+  --added: #5cff9d;
+  --accent2: #ff3ea5;
+}
+
+[data-theme="plasma"] {
+  --bg: rgba(20, 12, 30, 0.93);
+  --bg-fallback: rgba(20, 12, 30, 0.99);
+  --border: rgba(243, 236, 255, 0.09);
+  --border-strong: rgba(243, 236, 255, 0.18);
+  --text: #f3ecff;
+  --text-dim: #bdb0d6;
+  --text-faint: #8c7fa8;
+  --row-hover: rgba(243, 236, 255, 0.07);
+  --field-bg: rgba(243, 236, 255, 0.05);
+  --accent: #d0a2ff;
+  --accent-soft: rgba(208, 162, 255, 0.09);
+  --accent-border: rgba(208, 162, 255, 0.3);
+  --on-accent: #1a0b2b;
+  --error: #ff7a8a;
+  --added: #6be0a8;
+  --accent2: #ff7ab6;
+  --accent3: #ffb36b;
+}
+
+[data-theme="fjord"] {
+  --bg: rgba(36, 41, 51, 0.95);
+  --bg-fallback: rgba(36, 41, 51, 0.99);
+  --border: rgba(229, 233, 240, 0.09);
+  --border-strong: rgba(229, 233, 240, 0.18);
+  --text: #e5e9f0;
+  --text-dim: #b4bdcc;
+  --text-faint: #8a94a6;
+  --row-hover: rgba(229, 233, 240, 0.07);
+  --field-bg: rgba(229, 233, 240, 0.05);
+  --accent: #88c0d0;
+  --accent-soft: rgba(136, 192, 208, 0.09);
+  --accent-border: rgba(136, 192, 208, 0.3);
+  --on-accent: #1c2430;
+  --error: #e5939a;
+  --added: #a3c98a;
+}
+
+[data-theme="mist"] {
+  --bg: rgba(233, 238, 235, 0.97);
+  --bg-fallback: rgba(233, 238, 235, 0.99);
+  --border: rgba(31, 42, 39, 0.09);
+  --border-strong: rgba(31, 42, 39, 0.18);
+  --text: #1f2a27;
+  --text-dim: #4a5954;
+  --text-faint: #728079;
+  --row-hover: rgba(31, 42, 39, 0.07);
+  --field-bg: rgba(31, 42, 39, 0.05);
+  --accent: #2b6b63;
+  --accent-soft: rgba(43, 107, 99, 0.09);
+  --accent-border: rgba(43, 107, 99, 0.3);
+  --on-accent: #ffffff;
+  --error: #a8323a;
+  --added: #2a7038;
+}
+
+[data-theme="volt"] {
+  --bg: rgba(22, 22, 22, 0.94);
+  --bg-fallback: rgba(22, 22, 22, 0.99);
+  --border: rgba(242, 242, 238, 0.09);
+  --border-strong: rgba(242, 242, 238, 0.18);
+  --text: #f2f2ee;
+  --text-dim: #b3b3ab;
+  --text-faint: #83837c;
+  --row-hover: rgba(242, 242, 238, 0.07);
+  --field-bg: rgba(242, 242, 238, 0.05);
+  --accent: #c8ff3a;
+  --accent-soft: rgba(200, 255, 58, 0.09);
+  --accent-border: rgba(200, 255, 58, 0.3);
+  --on-accent: #141a00;
+  --error: #ff7b6b;
+  --added: #7dffb0;
+}
+
+[data-theme="blush"] {
+  --bg: rgba(253, 240, 236, 0.97);
+  --bg-fallback: rgba(253, 240, 236, 0.99);
+  --border: rgba(43, 29, 28, 0.09);
+  --border-strong: rgba(43, 29, 28, 0.18);
+  --text: #2b1d1c;
+  --text-dim: #684d49;
+  --text-faint: #8f746f;
+  --row-hover: rgba(43, 29, 28, 0.07);
+  --field-bg: rgba(43, 29, 28, 0.05);
+  --accent: #b23f2c;
+  --accent-soft: rgba(178, 63, 44, 0.09);
+  --accent-border: rgba(178, 63, 44, 0.3);
+  --on-accent: #ffffff;
+  --error: #a3262a;
+  --added: #2a7442;
+}
+
+[data-theme="ink"] {
+  --bg: rgba(0, 0, 0, 0.98);
+  --bg-fallback: rgba(0, 0, 0, 0.99);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text: #ffffff;
+  --text-dim: #d6d6d6;
+  --text-faint: #a8a8a8;
+  --row-hover: rgba(255, 255, 255, 0.07);
+  --field-bg: rgba(255, 255, 255, 0.05);
+  --accent: #ffd60a;
+  --accent-soft: rgba(255, 214, 10, 0.09);
+  --accent-border: rgba(255, 214, 10, 0.3);
+  --on-accent: #000000;
+  --error: #ff8a80;
+  --added: #7ee787;
+}
+
+[data-theme="navy"] {
+  --bg: rgba(16, 27, 48, 0.95);
+  --bg-fallback: rgba(16, 27, 48, 0.99);
+  --border: rgba(238, 241, 246, 0.09);
+  --border-strong: rgba(238, 241, 246, 0.18);
+  --text: #eef1f6;
+  --text-dim: #bac3d4;
+  --text-faint: #8793ab;
+  --row-hover: rgba(238, 241, 246, 0.07);
+  --field-bg: rgba(238, 241, 246, 0.05);
+  --accent: #dcb85e;
+  --accent-soft: rgba(220, 184, 94, 0.09);
+  --accent-border: rgba(220, 184, 94, 0.3);
+  --on-accent: #1a1405;
+  --error: #f2958c;
+  --added: #84cc9f;
+  --font-title: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", SimSun, serif;
+}
+
+[data-theme="phosphor"] {
+  --bg: rgba(6, 14, 8, 0.96);
+  --bg-fallback: rgba(6, 14, 8, 0.99);
+  --border: rgba(141, 255, 154, 0.09);
+  --border-strong: rgba(141, 255, 154, 0.18);
+  --text: #8dff9a;
+  --text-dim: #5fd673;
+  --text-faint: #3e9f50;
+  --row-hover: rgba(141, 255, 154, 0.07);
+  --field-bg: rgba(141, 255, 154, 0.05);
+  --accent: #d2ffb8;
+  --accent-soft: rgba(210, 255, 184, 0.09);
+  --accent-border: rgba(210, 255, 184, 0.3);
+  --on-accent: #031006;
+  --error: #ff7a52;
+  --added: #8dff9a;
+  --font-ui: var(--font-mono);
+}
+
+[data-theme="seventies"] {
+  --bg: rgba(244, 231, 203, 0.97);
+  --bg-fallback: rgba(244, 231, 203, 0.99);
+  --border: rgba(59, 36, 20, 0.09);
+  --border-strong: rgba(59, 36, 20, 0.18);
+  --text: #3b2414;
+  --text-dim: #6b4a30;
+  --text-faint: #8c6a4b;
+  --row-hover: rgba(59, 36, 20, 0.07);
+  --field-bg: rgba(59, 36, 20, 0.05);
+  --accent: #ab3f17;
+  --accent-soft: rgba(171, 63, 23, 0.09);
+  --accent-border: rgba(171, 63, 23, 0.3);
+  --on-accent: #fff7e8;
+  --error: #9e2a1f;
+  --added: #47661c;
+}
+
+[data-theme="glass"] {
+  --bg: rgba(16, 18, 26, 0.7);
+  --bg-fallback: rgba(16, 18, 26, 0.97);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text: #ffffff;
+  --text-dim: #d4d6e0;
+  --text-faint: #acafbd;
+  --row-hover: rgba(255, 255, 255, 0.07);
+  --field-bg: rgba(255, 255, 255, 0.05);
+  --accent: #a6dcff;
+  --accent-soft: rgba(166, 220, 255, 0.09);
+  --accent-border: rgba(166, 220, 255, 0.3);
+  --on-accent: #06121c;
+  --error: #ffc4bd;
+  --added: #9df0b8;
+}
+
+[data-theme="glass-light"] {
+  --bg: rgba(250, 250, 255, 0.72);
+  --bg-fallback: rgba(250, 250, 255, 0.97);
+  --border: rgba(11, 11, 18, 0.09);
+  --border-strong: rgba(11, 11, 18, 0.18);
+  --text: #0b0b12;
+  --text-dim: #363844;
+  --text-faint: #555866;
+  --row-hover: rgba(11, 11, 18, 0.07);
+  --field-bg: rgba(11, 11, 18, 0.05);
+  --accent: #083d80;
+  --accent-soft: rgba(8, 61, 128, 0.09);
+  --accent-border: rgba(8, 61, 128, 0.3);
+  --on-accent: #ffffff;
+  --error: #7e1610;
+  --added: #0d4a21;
+}
+
+[data-theme="aurora"] {
+  --bg: rgba(21, 14, 32, 0.92);
+  --bg-fallback: rgba(21, 14, 32, 0.99);
+  --border: rgba(238, 235, 244, 0.09);
+  --border-strong: rgba(238, 235, 244, 0.18);
+  --text: #eeebf4;
+  --text-dim: #bab2c7;
+  --text-faint: #8b819c;
+  --row-hover: rgba(238, 235, 244, 0.07);
+  --field-bg: rgba(238, 235, 244, 0.05);
+  --accent: #d690f9;
+  --accent-soft: rgba(214, 144, 249, 0.09);
+  --accent-border: rgba(214, 144, 249, 0.3);
+  --on-accent: #180821;
+  --error: #f88581;
+  --added: #74dc97;
+  --accent2: #f76495;
+}
+
+/* ---------- theme effects: inside the panel (the window is the panel's
+   size, so a glow outside it would be cut off), and still under reduced
+   motion ---------- */
+
+@property --ring-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* the ring of plasma, aurora's pointer glow and glass's rim: a 1.5px band
+   on the panel's edge, cut out of a full fill with a mask */
+:root[data-theme="plasma"] .panel::before,
+:root[data-theme="aurora"] .panel::after,
+:root[data-theme="glass"] .panel::after,
+:root[data-theme="glass-light"] .panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  z-index: 6;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+/* neon: a magenta rim, a glow on the accent and the selected row */
+:root[data-theme="neon"] .panel {
+  border-color: color-mix(in srgb, var(--accent2) 70%, transparent);
+  box-shadow: inset 0 0 24px color-mix(in srgb, var(--accent2) 18%, transparent);
+}
+:root[data-theme="neon"] .source.active,
+:root[data-theme="neon"] .badge {
+  text-shadow: 0 0 8px var(--accent);
+}
+:root[data-theme="neon"] .row.selected {
+  box-shadow: inset 0 0 14px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* plasma: violet, pink and orange turn slowly round the edge */
+:root[data-theme="plasma"] .panel {
+  border-color: transparent;
+}
+:root[data-theme="plasma"] .panel::before {
+  background: conic-gradient(from var(--ring-angle), var(--accent), var(--accent2), var(--accent3), var(--accent));
+  animation: ring-turn 8s linear infinite;
+}
+@keyframes ring-turn {
+  to {
+    --ring-angle: 360deg;
+  }
+}
+
+/* navy: serif result titles */
+.row-title {
+  font-family: var(--font-title, inherit);
+}
+
+/* phosphor: scan lines and a soft glow on the text */
+:root[data-theme="phosphor"] .panel {
+  text-shadow: 0 0 6px color-mix(in srgb, var(--text) 40%, transparent);
+}
+:root[data-theme="phosphor"] .panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 6;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 3px);
+}
+
+/* seventies: an orange, yellow and brown stripe along the top */
+:root[data-theme="seventies"] .panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  pointer-events: none;
+  z-index: 6;
+  background: linear-gradient(#d9661f 0 33%, #e9a92a 33% 66%, #7a4a26 66%);
+}
+
+/* glass: rim highlights and a sheen from the top left */
+:root[data-theme="glass"] .panel,
+:root[data-theme="glass-light"] .panel {
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.1);
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 32%);
+}
+:root[data-theme="glass"] .panel::after,
+:root[data-theme="glass-light"] .panel::after {
+  padding: 1px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 30%, rgba(255, 255, 255, 0) 70%, rgba(255, 255, 255, 0.4));
+}
+
+/* aurora: a ribbon in the hour's colours on the top edge, a rim glow that
+   follows the pointer (--mx/--my/--glow, set by App.tsx), and the input's
+   underline pulses on each keystroke */
+:root[data-theme="aurora"] .panel::before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 0;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 6;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent2), var(--accent), transparent);
+  background-size: 200% 100%;
+  animation: aurora-ribbon 6s linear infinite;
+}
+:root[data-theme="aurora"] .panel::after {
+  opacity: var(--glow, 0);
+  transition: opacity 0.3s;
+  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), var(--accent), transparent 70%);
+}
+:root[data-theme="aurora"] .panel.typing-pulse .input-row {
+  animation: aurora-pulse 0.5s ease-out;
+}
+@keyframes aurora-ribbon {
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes aurora-pulse {
+  from {
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  to {
+    box-shadow: inset 0 -2px 0 transparent;
+  }
+}
+
+/* !important: the effect rules above are more specific than these */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme] .panel::before,
+  :root[data-theme] .panel::after,
+  :root[data-theme] .panel .input-row {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -127,7 +546,7 @@ body,
 }
 
 body {
-  font-family: "Segoe UI Variable Text", -apple-system, "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
@@ -761,6 +1180,150 @@ input.query:active {
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
+}
+
+/* ---------- theme swatches: groups flow in rows, each a caption over its
+   swatches; a swatch is a little panel drawn in its own theme's tokens ---------- */
+
+.swatch-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+
+.swatch-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.swatch-group-name {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.swatch-list {
+  display: flex;
+  gap: 6px;
+}
+
+.swatch {
+  width: 78px;
+  padding: 3px;
+  background: none;
+  border: none;
+  border-radius: 9px;
+  outline: 2px solid transparent;
+  font: inherit;
+  color: var(--text-dim);
+  text-align: left;
+  cursor: pointer;
+}
+
+.swatch:hover {
+  color: var(--text);
+}
+
+.swatch.active {
+  outline-color: var(--accent);
+  color: var(--text);
+}
+
+.swatch:focus-visible {
+  outline-color: var(--accent);
+}
+
+.swatch-mini {
+  position: relative;
+  display: block;
+  height: 40px;
+  padding: 7px;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-fallback);
+}
+
+/* text and dim lines, and the accent as a pill in the corner */
+.swatch-mini i {
+  display: block;
+  height: 4px;
+  margin-bottom: 5px;
+  border-radius: 2px;
+  background: var(--text);
+  width: 70%;
+}
+
+.swatch-mini i + i {
+  background: var(--text-dim);
+  width: 46%;
+}
+
+.swatch-mini b {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 16px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+/* auto: the light and the dark halves of the system's choice */
+.swatch-mini.auto {
+  display: flex;
+  padding: 0;
+}
+
+.swatch-mini.auto > span {
+  flex: 1;
+  background: var(--bg-fallback);
+}
+
+/* the effect themes show a hint of their effect */
+.swatch-mini[data-theme="neon"] {
+  box-shadow: inset 0 0 0 1px var(--accent2), inset 0 0 8px color-mix(in srgb, var(--accent2) 50%, transparent);
+}
+
+.swatch-mini[data-theme="plasma"] {
+  border: 2px solid transparent;
+  background: linear-gradient(var(--bg-fallback), var(--bg-fallback)) padding-box,
+    conic-gradient(var(--accent), var(--accent2), var(--accent3), var(--accent)) border-box;
+}
+
+.swatch-mini[data-theme="phosphor"] {
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.25) 0 1px, transparent 1px 3px), var(--bg-fallback);
+}
+
+.swatch-mini[data-theme="seventies"] {
+  background: linear-gradient(#d9661f 0 3px, #e9a92a 3px 6px, #7a4a26 6px 9px, var(--bg-fallback) 9px);
+}
+
+.swatch-mini[data-theme="glass"],
+.swatch-mini[data-theme="glass-light"] {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 45%),
+    linear-gradient(120deg, #ff4fa3, #6d4cff 50%, #19b6a6);
+}
+
+.swatch-mini[data-theme="glass"] i {
+  background: #ffffff;
+}
+
+.swatch-mini[data-theme="glass-light"] i {
+  background: #0b0b12;
+}
+
+.swatch-mini[data-theme="aurora"] {
+  background: linear-gradient(90deg, #2a1640, #40162a, #0f3338, #3a2410, #2a1640);
+}
+
+.swatch-name {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* the label/badge header inside a stacked row */
