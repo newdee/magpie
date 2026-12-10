@@ -46,7 +46,7 @@ brew install --cask newdee/tap/magpie
   </tr>
   <tr>
     <td><img src="docs/img/clipboard.png" alt="剪贴板历史"><br><sub>剪贴板历史：重新复制、多选和删除</sub></td>
-    <td><img src="docs/img/image-similarity.jpeg" alt="以图搜图，显示相似度百分比"><br><sub>以图搜图的结果按相似度排序</sub></td>
+    <td><img src="docs/img/image-similarity.png" alt="以图搜图，显示相似度百分比"><br><sub>以图搜图的结果按相似度排序</sub></td>
   </tr></table>
 
 ## 数据源（`Tab` 键切换）

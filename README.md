@@ -46,7 +46,7 @@ With semantic search off, magpie matches keywords and lists videos by filename. 
   </tr>
   <tr>
     <td><img src="docs/img/clipboard.png" alt="clipboard history"><br><sub>Clipboard history: copy back, multi-select, delete</sub></td>
-    <td><img src="docs/img/image-similarity.jpeg" alt="image-to-image search with similarity percentages"><br><sub>Drop in an image and similar files rank with percentages</sub></td>
+    <td><img src="docs/img/image-similarity.png" alt="image-to-image search with similarity percentages"><br><sub>Drop in an image and similar files rank with percentages</sub></td>
   </tr></table>
 
 ## Sources (`Tab` cycles them)
