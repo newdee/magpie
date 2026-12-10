@@ -5,8 +5,8 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 // the version the fixture reports comes from the manifest, not a literal: a
-// hardcoded one goes stale on the next release and the settings screenshot on
-// the feature site keeps showing the old number
+// hardcoded one goes stale on the next release and the footer of every
+// screenshot keeps showing the old number
 import pkg from "../package.json";
 
 // stub the Tauri window/webview singletons so getCurrentWindow()/
@@ -19,10 +19,13 @@ if (internals && typeof internals.invoke !== "function") {
 }
 
 // screenshot backdrop: float the palette over a wallpaper-ish gradient so the
-// frosted panel reads the way it does on a real desktop
+// frosted panel reads the way it does on a real desktop. Warm black with a
+// cinnabar corner, the brand's colours. The promo film draws the same
+// gradient behind its textures (magpie-promo theme.ts WALLPAPER; its
+// magpie-capture.mjs refuses to run when the two differ).
 const style = document.createElement("style");
 style.textContent = `
-  body { background: linear-gradient(135deg, #1b2735 0%, #090a0f 55%, #2c1b35 100%); min-height: 100vh; }
+  body { background: linear-gradient(135deg, #24201d 0%, #0a0a09 55%, #301816 100%); min-height: 100vh; }
   #root { max-width: 740px; margin: 42px auto; }
 `;
 document.head.appendChild(style);

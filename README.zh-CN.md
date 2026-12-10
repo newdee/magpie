@@ -7,10 +7,10 @@ magpie 是一个开源的桌面搜索工具，也可以用来启动应用。按 
 文件可以按名字或正文搜索。开启语义搜索后，记得图片里有什么就可以直接描述，也可以拖入一张图找相似图片，或者定位到视频里的某个镜头。索引存在本机，搜索模型也在本机运行。
 
 <p align="center">
-  <a href="https://github.com/newdee/magpie/releases/download/v0.5.3/magpie-demo.mp4">
+  <a href="https://github.com/newdee/magpie/releases/download/v0.6.14/magpie-demo.mp4">
     <img src="docs/img/magpie-demo.gif" width="640" alt="magpie 演示，包含搜索、截图和视频 OCR，以及搜索框命令"></a>
   <br>
-  <sub><a href="https://github.com/newdee/magpie/releases/download/v0.5.3/magpie-demo.mp4">完整演示（含声音）</a> · 60 秒 · 2.4 MB</sub>
+  <sub><a href="https://github.com/newdee/magpie/releases/download/v0.6.14/magpie-demo.mp4">完整演示（含声音）</a> · 60 秒 · 2.3 MB</sub>
 </p>
 
 ## 安装和上手

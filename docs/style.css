@@ -1,6 +1,7 @@
 /* A page from a magpie's field notebook: squared paper, pencil, a red pen for
-   circling, and the blue-green-violet sheen of a magpie's wing for the things
-   magpie finds.
+   circling, and cinnabar, the colour of magpie's icon and logo, for the things
+   magpie finds: --mg solid, --g1..--g4 as a deep-to-vermilion ramp. Every
+   stop is text-safe (4.5:1 or more on the page and the card, both themes).
 
    Fonts: Caveat, Newsreader and LXGW WenKai, all SIL OFL 1.1, served from
    fonts/. MagpieKai holds only the Chinese characters the copy uses
@@ -36,15 +37,15 @@
   --muted: #61666f;
   --hair: #d5d9df;
   --red: #e0393e;
-  --mg: #1c6fd0;
+  --mg: #a92f27;
   --hl: #ffe872; /* the marker itself: underlines, marker-coloured text */
   --hl-bg: #ffe872; /* the marker laid behind text */
   --hl-soft: rgba(255, 232, 114, 0.7);
   --area: rgba(255, 232, 114, 0.45); /* under the star curve */
-  --g1: #0b9e8f;
-  --g2: #1c7fd6;
-  --g3: #5a4fe0;
-  --g4: #9b44c8;
+  --g1: #8f2620;
+  --g2: #a92f27;
+  --g3: #bf3a2f;
+  --g4: #c24a2c;
   --mgg: linear-gradient(90deg, var(--g1) 0%, var(--g2) 38%, var(--g3) 68%, var(--g4) 100%);
   --card: #fff;
   --text2: #3d4149;
@@ -75,15 +76,15 @@
   --muted: #a3a8b0;
   --hair: #3b4048;
   --red: #ff6b63;
-  --mg: #6aaeff;
+  --mg: #f5826f;
   --hl: #e9c74a;
   --hl-bg: rgba(233, 199, 74, 0.3);
   --hl-soft: rgba(233, 199, 74, 0.26);
   --area: rgba(233, 199, 74, 0.16);
-  --g1: #33c9b8;
-  --g2: #4ea6ff;
-  --g3: #9088ff;
-  --g4: #cf84ec;
+  --g1: #e8665c;
+  --g2: #ec7063;
+  --g3: #f5826f;
+  --g4: #ff9a6e;
   --card: #20242b;
   --text2: #c8ccd2;
   --ph: #737982;

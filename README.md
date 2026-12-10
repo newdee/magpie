@@ -7,10 +7,10 @@ magpie is an open-source desktop search tool and app launcher. Press `Alt+Space`
 You can search by filename or a phrase from a document. With semantic search enabled, you can also describe a picture, drop one in to find similar images, or look for a particular scene in a video. The index is stored locally and the search models run on your computer.
 
 <p align="center">
-  <a href="https://github.com/newdee/magpie/releases/download/v0.5.3/magpie-demo.mp4">
+  <a href="https://github.com/newdee/magpie/releases/download/v0.6.14/magpie-demo.mp4">
     <img src="docs/img/magpie-demo.gif" width="640" alt="Demo of magpie search, OCR for images and videos, and search box commands"></a>
   <br>
-  <sub><a href="https://github.com/newdee/magpie/releases/download/v0.5.3/magpie-demo.mp4">Full demo with sound</a> · 60s · 2.4 MB</sub>
+  <sub><a href="https://github.com/newdee/magpie/releases/download/v0.6.14/magpie-demo.mp4">Full demo with sound</a> · 60s · 2.3 MB</sub>
 </p>
 
 ## Install and get started

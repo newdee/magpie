@@ -26,10 +26,10 @@
           saved === "dark" || saved === "light" ? saved : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       }
     </script>
-    <link rel="stylesheet" href="style.css?v=3dc355d5" />
+    <link rel="stylesheet" href="style.css?v=5ca48153" />
   </head>
   <body>
-    <!-- shared defs: the pencil wobble, the wing-sheen gradient for strokes, the sunset photo -->
+    <!-- shared defs: the pencil wobble, the cinnabar ramp for strokes, the sunset photo -->
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <defs>
         <filter id="rough" x="-5%" y="-5%" width="110%" height="110%">
@@ -200,18 +200,18 @@
               <g class="rg"><ellipse id="found" class="pen mg" cx="870" cy="304" rx="64" ry="50" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" style="stroke-width: 3.4" /></g>
             </g>
 
-            <!-- magpie -->
+            <!-- magpie: the header's bird, its wing edge and tail stripe in the brand cinnabar -->
             <g id="bird" opacity="0">
               <g id="birdflip">
                 <path class="fillink" d="M20 4 L84 -8 L86 0 L22 12 Z" />
-                <path d="M22 8 L84 -4" stroke="url(#mgline)" stroke-width="2.4" />
+                <path d="M22 8 L84 -4" stroke="var(--brand)" stroke-width="2.4" />
                 <path class="pen" d="M-4 15 l-3 13 M6 15 l1 13" style="stroke-width: 2.2" />
                 <ellipse cx="0" cy="0" rx="28" ry="17" class="fillbg pen" />
                 <path class="fillink" d="M-26 -6 C-14 -18 14 -18 28 -2 C14 -8 -8 -6 -26 -6 Z" />
                 <circle cx="-26" cy="-12" r="12" class="fillink" />
                 <circle cx="-30" cy="-14" r="2.6" fill="#fff" />
                 <path class="fillink" d="M-37 -14 L-52 -10 L-37 -6 Z" />
-                <g id="wing"><path d="M-4 -8 C2 -30 16 -40 30 -42 C24 -26 20 -12 16 -4 Z" fill="var(--bird)" stroke="url(#mgline)" stroke-width="3" /></g>
+                <g id="wing"><path d="M-4 -8 C2 -30 16 -40 30 -42 C24 -26 20 -12 16 -4 Z" fill="var(--bird)" stroke="var(--brand)" stroke-width="3" /></g>
               </g>
             </g>
           </svg>
@@ -228,7 +228,7 @@
         <p class="lead" data-i18n="film.lead">A screen recording of the app itself.</p>
         <figure class="shot film" style="--r: 0.5deg">
           <video
-            src="https://github.com/newdee/magpie/releases/download/v0.5.3/magpie-demo.mp4"
+            src="https://github.com/newdee/magpie/releases/download/v0.6.14/magpie-demo.mp4"
             poster="shots/files.png"
             width="1480"
             height="676"
