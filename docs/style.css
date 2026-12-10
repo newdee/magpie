@@ -56,6 +56,9 @@
   /* the bird keeps a magpie's colours in both themes */
   --bird: #24272d;
   --belly: #fffefb;
+  /* the header magpie's wing edge: the app icon's cinnabar star, one value in
+     both themes (3.5:1 on the light page, 5:1 on the dark one) */
+  --brand: #dd625e;
   color-scheme: light;
   --hand: "Caveat", "MagpieKai", "Kaiti SC", "KaiTi", cursive;
   --ui: "Newsreader", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Georgia, serif;

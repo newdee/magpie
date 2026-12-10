@@ -1,14 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-54 -46 140 92">
-  <defs>
-    <linearGradient id="g" x1="0" x2="1">
-      <stop offset="0" stop-color="#0b9e8f"/><stop offset=".38" stop-color="#1c7fd6"/><stop offset=".68" stop-color="#5a4fe0"/><stop offset="1" stop-color="#9b44c8"/>
-    </linearGradient>
-  </defs>
+  <!-- the header's magpie; its wing edge is the app icon's cinnabar star (#dd625e) -->
   <path fill="#24272d" d="M20 4 L80 -8 L82 0 L22 12 Z"/>
   <ellipse cx="0" cy="0" rx="28" ry="17" fill="#fffefb" stroke="#24272d" stroke-width="4"/>
   <path fill="#24272d" d="M-26 -6 C-14 -18 14 -18 28 -2 C14 -8 -8 -6 -26 -6 Z"/>
   <circle cx="-26" cy="-12" r="12" fill="#24272d"/>
   <circle cx="-30" cy="-14" r="2.6" fill="#fff"/>
   <path fill="#24272d" d="M-37 -14 L-52 -10 L-37 -6 Z"/>
-  <path d="M-4 -8 C2 -30 16 -40 30 -42 C24 -26 20 -12 16 -4 Z" fill="#24272d" stroke="url(#g)" stroke-width="4"/>
+  <path d="M-4 -8 C2 -30 16 -40 30 -42 C24 -26 20 -12 16 -4 Z" fill="#24272d" stroke="#dd625e" stroke-width="4"/>
 </svg>

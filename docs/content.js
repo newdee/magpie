@@ -485,6 +485,33 @@ window.FEATURES = {
         t: "搜索框下的操作提示",
         d: "搜索框为空时，下方每隔几秒换一条提示，介绍快捷键或操作方法。"
       }
+    },
+    {
+      // the same search in each theme, one band each (magpie-promo
+      // scripts/site-shots.mjs reads the bands from THEMES in App.tsx)
+      img: "themes.png",
+      size: [1480, 780],
+      // each label over its band, clear of the tape on the two top corners
+      // (x < 180 and x > 1290); the default, paper dark, is underlined
+      note: {
+        marks: '<path d="M1112 -20 C 1170 -32, 1236 -10, 1298 -24"/>',
+        texts: [
+          { x: 190, y: -40, en: "light", zh: "浅色" },
+          { x: 410, y: -40, en: "dark", zh: "深色" },
+          { x: 780, y: -40, en: "paper", zh: "纸张" },
+          { x: 1115, y: -40, en: "paper dark", zh: "纸张深色" }
+        ]
+      },
+      tag: "Themes",
+      tagZh: "主题",
+      en: {
+        t: "Four themes, or follow the system",
+        d: "In Settings → General, follow the system or pick light, dark, paper or paper dark. A new install starts in paper dark, the black and cinnabar of the app icon. Every theme stays readable over a black or a white desktop."
+      },
+      zh: {
+        t: "四种主题，也可跟随系统",
+        d: "在「设置 → 通用」里可以跟随系统，也可以选浅色、深色、纸张或纸张深色。新安装默认用纸张深色，和应用图标一样是黑底朱砂。每种主题放在黑色或白色桌面上都看得清。"
+      }
     }
   ],
   g6: [
