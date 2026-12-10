@@ -173,9 +173,9 @@ Use `Ctrl+K` (`⌘K` on macOS) for actions such as opening a result, revealing a
 
 **Window and settings.** The palette opens above other windows on the display under the pointer, near the top center. Drag it by the tab strip. macOS opens it on the current Space, including over a full-screen app, and keeps the app in the menu bar without a Dock or Cmd-Tab entry. Hiding on focus loss defaults to on for macOS and off for Windows and Linux, where keeping it open helps with drag and drop.
 
-Open Settings from the tray to change tab order, the initial tab, launch at login, shortcuts, search limits and model download options. A switch lets you return to the default tab every time you summon magpie. Appearance can follow the system or use light, dark, paper or paper dark; new installs start in paper dark. The entire interface, including the tray menu, supports English and Simplified Chinese and follows the system by default.
+Open Settings from the tray to change tab order, the initial tab, launch at login, shortcuts, search limits and model download options. A switch lets you return to the default tab every time you summon magpie. Appearance can follow the system or use one of seventeen themes, picked from swatches: light, dark, paper, paper dark, neon, plasma, fjord, mist, volt, blush, ink (high contrast), navy, phosphor, seventies, liquid glass, light liquid glass, and aurora, whose colours follow the time of day. New installs start in paper dark. The entire interface, including the tray menu, supports English and Simplified Chinese and follows the system by default.
 
-<p align="center"><img src="docs/img/themes.png" width="762" alt="The same search shown in four vertical bands, one per theme: light, dark, paper and paper dark"><br><sub>Left to right: light, dark, paper and paper dark (the default)</sub></p>
+<p align="center"><img src="docs/img/themes.png" width="762" alt="The same search in seventeen tiles, one per theme, each named in Chinese and English"><br><sub>Every theme; paper dark, top right, is the default</sub></p>
 
 Export or import your settings in one step. Exports exclude the GitHub token and MCP credentials. Settings also shows model status, the version, and a link to open local logs for bug reports.
 

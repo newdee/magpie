@@ -487,30 +487,25 @@ window.FEATURES = {
       }
     },
     {
-      // the same search in each theme, one band each (magpie-promo
-      // scripts/site-shots.mjs reads the bands from THEMES in App.tsx)
+      // the same search in each theme, four tiles to a row, each named on
+      // the tile (magpie-promo scripts/site-shots.mjs reads the list from
+      // themes.ts); the pen points at the default, paper dark, top right,
+      // clear of the tape on the corner (x > 1290)
       img: "themes.png",
-      size: [1480, 780],
-      // each label over its band, clear of the tape on the two top corners
-      // (x < 180 and x > 1290); the default, paper dark, is underlined
+      size: [1480, 954],
       note: {
-        marks: '<path d="M1112 -20 C 1170 -32, 1236 -10, 1298 -24"/>',
-        texts: [
-          { x: 190, y: -40, en: "light", zh: "浅色" },
-          { x: 410, y: -40, en: "dark", zh: "深色" },
-          { x: 780, y: -40, en: "paper", zh: "纸张" },
-          { x: 1115, y: -40, en: "paper dark", zh: "纸张深色" }
-        ]
+        marks: '<path d="M1180 -30 C 1200 -14, 1214 -6, 1232 6"/>',
+        texts: [{ x: 1170, y: -40, end: true, en: "the default", zh: "默认" }]
       },
       tag: "Themes",
       tagZh: "主题",
       en: {
-        t: "Four themes, or follow the system",
-        d: "In Settings → General, follow the system or pick light, dark, paper or paper dark. A new install starts in paper dark, the black and cinnabar of the app icon. Every theme stays readable over a black or a white desktop."
+        t: "Seventeen themes, or follow the system",
+        d: "Settings → General shows each theme as a swatch: light and dark, two paper themes, neon, plasma, fjord, mist, volt, blush, ink (high contrast), navy, a green phosphor terminal, seventies, two liquid glass themes, and aurora, whose colours follow the time of day. A new install starts in paper dark, the black and cinnabar of the app icon. Every theme stays readable over a black or a white desktop."
       },
       zh: {
-        t: "四种主题，也可跟随系统",
-        d: "在「设置 → 通用」里可以跟随系统，也可以选浅色、深色、纸张或纸张深色。新安装默认用纸张深色，和应用图标一样是黑底朱砂。每种主题放在黑色或白色桌面上都看得清。"
+        t: "十七种主题，也可跟随系统",
+        d: "「设置 → 通用」里每种主题是一个色块：浅色、深色、两种纸张、霓虹、等离子、峡湾、晨雾、荧光、蜜桃、墨（高对比）、藏青、绿屏终端、七十年代、两种液态玻璃，还有颜色随一天的时间变化的极光。新安装默认用纸张深色，和应用图标一样是黑底朱砂。每种主题放在黑色或白色桌面上都看得清。"
       }
     }
   ],
