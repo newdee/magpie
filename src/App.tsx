@@ -852,6 +852,10 @@ const WEB_SCOPES: { id: WebScope; label: string }[] = [
 
 type Theme = "auto" | "light" | "dark" | "paper" | "paper-dark";
 const THEMES: Theme[] = ["auto", "light", "dark", "paper", "paper-dark"];
+/// A fresh install, or a saved value that is not a theme, gets Paper Dark:
+/// black and cinnabar, the colours of the app icon. Anyone who has run magpie
+/// since themes arrived has a choice saved ("auto" if they never picked one).
+const DEFAULT_THEME: Theme = "paper-dark";
 
 const HF_ENDPOINTS: { url: string; label: string }[] = [
   { url: "https://huggingface.co", label: "huggingface.co" },
@@ -1064,7 +1068,7 @@ export default function App() {
   });
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem("magpie.theme") as Theme | null;
-    return saved && THEMES.includes(saved) ? saved : "auto";
+    return saved && THEMES.includes(saved) ? saved : DEFAULT_THEME;
   });
   const [langPref, setLangPref] = useState<LangPref>(loadLangPref);
   const [pinyinOn, setPinyinOn] = useState(
@@ -1205,7 +1209,7 @@ export default function App() {
   const [hotkeyDraft, setHotkeyDraft] = useState("");
   const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
 
-  // theme: auto follows the system; light/dark force via data attribute
+  // theme: auto follows the system; every other theme is forced via the data attribute
   useEffect(() => {
     if (theme === "auto") {
       delete document.documentElement.dataset.theme;

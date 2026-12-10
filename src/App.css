@@ -1,8 +1,11 @@
-/* magpie palette — frosted (OS acrylic behind a translucent panel),
-   follows system light/dark, single amber accent */
+/* magpie palette — frosted (OS acrylic behind a translucent panel). Four
+   palettes, one accent each, and auto, which picks light or dark by the
+   system; a fresh install starts in Paper Dark, whose cinnabar is the app
+   icon's star (DEFAULT_THEME in App.tsx) */
 
 :root {
-  /* dark (default). At 0.62 a white desktop showed through enough to pull
+  /* dark: the base tokens, for forced dark and for auto on a dark system.
+     At 0.62 a white desktop showed through enough to pull
      the panel to mid-grey: hints 1.0:1, secondary text 2.1:1. At 0.9 every
      ink holds over a black or a white desktop (text 4.5:1, hints 3:1). */
   --bg: rgba(18, 18, 23, 0.9);
@@ -25,7 +28,7 @@
 }
 
 /* with no data-theme (auto) the tokens follow the system; data-theme="light"
-   forces light, "dark" keeps the defaults above, and the two paper themes
+   forces light, "dark" keeps the base tokens above, and the two paper themes
    below replace every token. Light panels are more opaque still (0.97): the OS
    blur behind is dark, and at 0.68 it pulled the light panel down to grey,
    the hints to 1.7:1. At 0.97 the inks hold their contrast (text and accent
