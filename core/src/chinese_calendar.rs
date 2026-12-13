@@ -1,5 +1,6 @@
-//! 农历 in the box, computed on this machine (tyme4rs, after the 寿星天文历
-//! algorithms): no network, no table to refresh.
+//! 农历 in the box, computed on this machine (lunar-lite: a month table
+//! checked against the Hong Kong Observatory for the lunar calendar, an
+//! astronomical model for the solar terms): no network, no table to refresh.
 //!
 //! - `农历` / `阴历` / `nl` / `lunar`: today in the Chinese calendar, with the
 //!   zodiac year, festivals and the solar term.
@@ -14,9 +15,7 @@
 //! and cannot be computed.
 
 use chrono::{Datelike, NaiveDate};
-use tyme4rs::tyme::lunar::{LunarDay, LunarMonth};
-use tyme4rs::tyme::solar::{SolarDay, SolarTerm};
-use tyme4rs::tyme::{Culture, Tyme};
+use lunar_lite::{current_solar_term, lunar_month_days, lunar_year_branch, solar_term_datetime, LunarDate, SolarDate, SolarTerm};
 
 /// Years answered. The algorithms go further; dates this far out are
 /// enough for a launcher and keep every answer checkable.
@@ -28,6 +27,49 @@ pub struct Answer {
     pub label: String,
     /// the input names a day that does not exist (腊月三十 in a short year)
     pub error: bool,
+}
+
+/// Traditional festivals named on the day itself (after GB/T 33661-2017);
+/// when two fall on one day, the first listed is shown. 除夕 is the last day
+/// of 腊月.
+fn lunar_festival(day: NaiveDate, l: LunarDate, td: &TermDay) -> Option<&'static str> {
+    let on = |m, d| !l.is_leap_month && l.month == m && l.day == d;
+    let begins = |t| td.index == 0 && td.term == t;
+    let eve = || day.succ_opt().and_then(lunar).is_some_and(|n| !n.is_leap_month && n.month == 1 && n.day == 1);
+    Some(match () {
+        _ if on(1, 1) => "春节",
+        _ if on(1, 15) => "元宵节",
+        _ if on(2, 2) => "龙头节",
+        _ if on(3, 3) => "上巳节",
+        _ if begins(SolarTerm::QingMing) => "清明节",
+        _ if on(5, 5) => "端午节",
+        _ if on(7, 7) => "七夕节",
+        _ if on(7, 15) => "中元节",
+        _ if on(8, 15) => "中秋节",
+        _ if on(9, 9) => "重阳节",
+        _ if begins(SolarTerm::DongZhi) => "冬至节",
+        _ if on(12, 8) => "腊八节",
+        _ if eve() => "除夕",
+        _ => return None,
+    })
+}
+
+/// Modern festivals on the Gregorian calendar: (name, month, day, first year).
+const SOLAR_FESTIVALS: [(&str, u32, u32, i32); 10] = [
+    ("元旦", 1, 1, 1950),
+    ("妇女节", 3, 8, 1950),
+    ("植树节", 3, 12, 1979),
+    ("劳动节", 5, 1, 1950),
+    ("青年节", 5, 4, 1950),
+    ("儿童节", 6, 1, 1950),
+    ("建党节", 7, 1, 1941),
+    ("建军节", 8, 1, 1933),
+    ("教师节", 9, 10, 1985),
+    ("国庆节", 10, 1, 1950),
+];
+
+fn solar_festival(d: NaiveDate) -> Option<&'static str> {
+    SOLAR_FESTIVALS.iter().find(|(_, m, day, since)| d.month() == *m && d.day() == *day && d.year() >= *since).map(|f| f.0)
 }
 
 /// Festivals of the lunar calendar: names people type, and (month, day);
@@ -234,8 +276,8 @@ pub fn poem_for(term: &str, year: i32) -> Option<(&'static str, &'static str)> {
 
 /// The solar term that begins on `day`, if one does.
 pub fn term_starting(day: NaiveDate) -> Option<String> {
-    let td = solar(day)?.get_term_day();
-    (td.get_day_index() == 0).then(|| td.get_solar_term().get_name())
+    let td = term_day(day)?;
+    (td.index == 0).then(|| td.term.chinese_name().to_string())
 }
 
 /// Whether a 节气 reminder is due at `now`: the reminder is on, it is 09:00
@@ -312,15 +354,13 @@ pub fn today_line(now: chrono::NaiveDateTime) -> TodayLine {
 /// solar term when one begins (八月十五 · 中秋节). None outside the years
 /// answered.
 pub fn lunar_short(day: NaiveDate) -> Option<String> {
-    let s = solar(day)?;
-    let l = s.get_lunar_day();
-    let mut parts = vec![format!("{}{}", l.get_lunar_month().get_name(), l.get_name())];
-    for name in [l.get_festival().map(|f| f.get_name()), s.get_festival().map(|f| f.get_name())].into_iter().flatten() {
-        parts.push(name);
-    }
-    let td = s.get_term_day();
-    if td.get_day_index() == 0 {
-        parts.push(td.get_solar_term().get_name());
+    let l = lunar(day)?;
+    let td = term_day(day)?;
+    let mut parts = vec![format!("{}{}", l.chinese_month_name(), l.chinese_day_name())];
+    parts.extend(lunar_festival(day, l, &td).map(String::from));
+    parts.extend(solar_festival(day).map(String::from));
+    if td.index == 0 {
+        parts.push(td.term.chinese_name().to_string());
     }
     Some(parts.join(" · "))
 }
@@ -348,7 +388,7 @@ pub fn answer(query: &str, today: NaiveDate) -> Option<Answer> {
     if let Some(a) = festival(rest, today) {
         return Some(a);
     }
-    if term_names(today).iter().any(|n| n == rest) {
+    if SolarTerm::from_chinese_name(rest).is_some() {
         return terms(rest, today);
     }
     let (year, month, day) = parse_lunar(rest)?;
@@ -375,13 +415,50 @@ fn strip_verb<'a>(q: &'a str, joined: &[&str], spaced: &[&str]) -> Option<&'a st
     None
 }
 
-fn solar(d: NaiveDate) -> Option<SolarDay> {
+fn solar(d: NaiveDate) -> Option<SolarDate> {
     YEARS.contains(&d.year()).then_some(())?;
-    SolarDay::new(d.year() as isize, d.month() as usize, d.day() as usize).ok()
+    Some(SolarDate { year: d.year(), month: d.month() as u8, day: d.day() as u8 })
 }
 
-fn naive(s: &SolarDay) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(s.get_year() as i32, s.get_month() as u32, s.get_day() as u32)
+fn naive(s: SolarDate) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(s.year, s.month.into(), s.day.into())
+}
+
+fn lunar(d: NaiveDate) -> Option<LunarDate> {
+    lunar_lite::solar_to_lunar(solar(d)?).ok()
+}
+
+/// "农历丙午年八月十九"
+fn lunar_text(l: LunarDate) -> String {
+    format!("农历{}", l.to_chinese_string())
+}
+
+/// The solar term in effect on a day, the day it began, and how many days
+/// after that the day is (0 on the first day).
+struct TermDay {
+    term: SolarTerm,
+    start: NaiveDate,
+    index: i64,
+}
+
+fn term_day(d: NaiveDate) -> Option<TermDay> {
+    let (term, time) = current_solar_term(solar(d)?).ok()?;
+    let start = naive(time.date)?;
+    Some(TermDay { term, start, index: (d - start).num_days() })
+}
+
+/// `term`, which began on `start`, then each term after it, with the day each begins.
+fn terms_from(term: SolarTerm, start: NaiveDate) -> impl Iterator<Item = (SolarTerm, NaiveDate)> {
+    let (mut term, mut year) = (term, start.year());
+    std::iter::from_fn(move || {
+        let date = naive(solar_term_datetime(year, term).ok()?.date)?;
+        let item = (term, date);
+        if term == SolarTerm::DongZhi {
+            year += 1;
+        }
+        term = term.next();
+        Some(item)
+    })
 }
 
 /// "2026年9月25日 周五"
@@ -428,7 +505,7 @@ fn parse_solar(s: &str, today: NaiveDate) -> Option<NaiveDate> {
 }
 
 /// `八月十五`, `闰六月初一`, `腊月廿三`, `2027年正月初一`, `2027 正月初一`:
-/// (year if given, month, negative for a leap month as tyme4rs has it, day).
+/// (year if given, month, negative for a leap month, day).
 fn parse_lunar(s: &str) -> Option<(Option<i32>, i32, usize)> {
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
     let (year, s) = if digits == 4 {
@@ -473,35 +550,30 @@ fn lunar_day_number(s: &str) -> Option<usize> {
 
 /// Today (or another day) in the Chinese calendar.
 fn solar_to_lunar(day: NaiveDate, today: NaiveDate) -> Answer {
-    let Some(s) = solar(day) else {
+    let (Some(l), Some(td)) = (lunar(day), term_day(day)) else {
         return out_of_range();
     };
-    let l = s.get_lunar_day();
-    let year = l.get_lunar_month().get_lunar_year();
-    let zodiac = year.get_sixty_cycle().get_earth_branch().get_zodiac().get_name();
+    let zodiac = lunar_year_branch(l.year).chinese_zodiac();
     let mut label = Vec::new();
     if day != today {
         label.push(show(day));
     }
     label.push(format!("{zodiac}年"));
-    for name in [l.get_festival().map(|f| f.get_name()), s.get_festival().map(|f| f.get_name())].into_iter().flatten() {
-        label.push(name);
-    }
-    let td = s.get_term_day();
-    let term = td.get_solar_term();
-    label.push(if td.get_day_index() == 0 { format!("今天{}", term.get_name()) } else { format!("{}第 {} 天", term.get_name(), td.get_day_index() + 1) });
-    let next = term.next(1);
-    if let Some(nd) = naive(&next.get_solar_day()) {
-        let when = format!("下个节气{} {}月{}日", next.get_name(), nd.month(), nd.day());
+    label.extend(lunar_festival(day, l, &td).map(String::from));
+    label.extend(solar_festival(day).map(String::from));
+    let term = td.term.chinese_name();
+    label.push(if td.index == 0 { format!("今天{term}") } else { format!("{term}第 {} 天", td.index + 1) });
+    if let Some((next, nd)) = terms_from(td.term, td.start).nth(1) {
+        let when = format!("下个节气{} {}月{}日", next.chinese_name(), nd.month(), nd.day());
         label.push(if day == today { format!("{when}（{}）", countdown(nd, today)) } else { when });
     }
-    Answer { value: l.to_string(), label: label.join(" · "), error: false }
+    Answer { value: lunar_text(l), label: label.join(" · "), error: false }
 }
 
 /// When a lunar date falls: in `year` if given, else the next time from today.
 fn lunar_to_solar(year: Option<i32>, month: i32, day: usize, festival: Option<&str>, today: NaiveDate) -> Answer {
-    let this_year = match solar(today) {
-        Some(s) => s.get_lunar_day().get_lunar_month().get_lunar_year().get_year() as i32,
+    let this_year = match lunar(today) {
+        Some(l) => l.year,
         None => return out_of_range(),
     };
     let years: Vec<i32> = match year {
@@ -514,10 +586,14 @@ fn lunar_to_solar(year: Option<i32>, month: i32, day: usize, festival: Option<&s
         if !YEARS.contains(&y) {
             return out_of_range();
         }
-        let Ok(m) = LunarMonth::new(y as isize, month as isize) else { continue };
-        let d = if day == 0 { m.get_day_count() } else { day };
-        let Ok(l) = LunarDay::new(y as isize, month as isize, d) else { continue };
-        let Some(date) = naive(&l.get_solar_day()) else { continue };
+        let (m, leap) = (month.unsigned_abs() as u8, month < 0);
+        let Ok(days) = lunar_month_days(y, m, leap) else { continue };
+        let d = if day == 0 { days } else { day as u8 };
+        if d > days {
+            continue;
+        }
+        let l = LunarDate { year: y, month: m, day: d, is_leap_month: leap };
+        let Some(date) = lunar_lite::lunar_to_solar(l).ok().and_then(naive) else { continue };
         if year.is_none() && date < today {
             continue;
         }
@@ -525,7 +601,7 @@ fn lunar_to_solar(year: Option<i32>, month: i32, day: usize, festival: Option<&s
         if let Some(f) = festival {
             label.push(f.to_string());
         }
-        label.push(l.to_string());
+        label.push(lunar_text(l));
         label.push(countdown(date, today));
         return Answer { value: show(date), label: label.join(" · "), error: false };
     }
@@ -561,33 +637,24 @@ fn festival(s: &str, today: NaiveDate) -> Option<Answer> {
     Some(lunar_to_solar(None, *m, *d, Some(name), today))
 }
 
-fn term_names(today: NaiveDate) -> Vec<String> {
-    (0..24).map(|i| SolarTerm::from_index(today.year() as isize, i).get_name()).collect()
-}
-
 /// `节气`: the next one; `节气 清明`: the next 清明 (today counts).
 fn terms(rest: &str, today: NaiveDate) -> Option<Answer> {
-    let Some(s) = solar(today) else {
+    let Some(td) = term_day(today) else {
         return Some(out_of_range());
     };
-    let td = s.get_term_day();
-    let now = td.get_solar_term();
+    let now = td.term.chinese_name();
     if rest.is_empty() {
-        let next = now.next(1);
-        let date = naive(&next.get_solar_day())?;
-        let current = if td.get_day_index() == 0 { format!("今天{}", now.get_name()) } else { format!("现在是{}第 {} 天", now.get_name(), td.get_day_index() + 1) };
+        let (next, date) = terms_from(td.term, td.start).nth(1)?;
+        let current = if td.index == 0 { format!("今天{now}") } else { format!("现在是{now}第 {} 天", td.index + 1) };
         return Some(Answer {
-            value: format!("{} {}", next.get_name(), show(date)),
+            value: format!("{} {}", next.chinese_name(), show(date)),
             label: format!("下个节气 · {} · {current}", countdown(date, today)),
             error: false,
         });
     }
-    if !term_names(today).iter().any(|n| n == rest) {
-        return None;
-    }
-    (0..=24).map(|k| now.next(k)).find_map(|t| {
-        let date = naive(&t.get_solar_day())?;
-        if t.get_name() != rest || date < today {
+    SolarTerm::from_chinese_name(rest)?;
+    terms_from(td.term, td.start).take(25).find_map(|(t, date)| {
+        if t.chinese_name() != rest || date < today {
             return None;
         }
         let (line, source) = poem_for(rest, date.year())?;
@@ -684,6 +751,13 @@ mod tests {
         assert_eq!(lunar_short(day(2026, 10, 8)).as_deref(), Some("八月廿八 · 寒露"), "a term on the day it begins");
         assert_eq!(lunar_short(day(2026, 10, 9)).as_deref(), Some("八月廿九"), "not on the days after");
         assert_eq!(lunar_short(day(1800, 1, 1)), None);
+        // festivals tied to a term, to the end of 腊月, and with a first year
+        assert_eq!(lunar_short(day(2026, 2, 16)).as_deref(), Some("十二月廿九 · 除夕"));
+        assert_eq!(lunar_short(day(2026, 4, 5)).as_deref(), Some("二月十八 · 清明节 · 清明"));
+        assert_eq!(lunar_short(day(2026, 12, 22)).as_deref(), Some("十一月十四 · 冬至节 · 冬至"));
+        assert_eq!(lunar_short(day(2027, 1, 1)).as_deref(), Some("十一月廿四 · 元旦"));
+        assert_eq!(lunar_short(day(1985, 9, 10)).as_deref(), Some("七月廿六 · 教师节"));
+        assert_eq!(lunar_short(day(1984, 9, 10)).as_deref(), Some("八月十五 · 中秋节"), "教师节 begins in 1985");
         let t = today_line(day(2026, 10, 5).and_hms_opt(23, 40, 0).unwrap());
         assert_eq!(
             t,
@@ -711,7 +785,7 @@ mod tests {
     /// 24 terms, five couplets each, every one with a source, none twice.
     #[test]
     fn the_verse_table_is_whole() {
-        let names: std::collections::BTreeSet<String> = (0..24).map(|i| SolarTerm::from_index(2026, i).get_name()).collect();
+        let names: std::collections::BTreeSet<String> = SolarTerm::ALL.iter().map(|t| t.chinese_name().to_string()).collect();
         let mine: std::collections::BTreeSet<String> = TERM_POEMS.iter().map(|(t, _)| t.to_string()).collect();
         assert_eq!(mine, names, "exactly the 24 solar terms");
         let mut seen = std::collections::HashSet::new();

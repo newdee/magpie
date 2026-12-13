@@ -3431,12 +3431,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lazy_static"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
-
-[[package]]
 name = "lebe"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3639,6 +3633,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 
 [[package]]
+name = "lunar-lite"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e1e0980c437588b5b98dfd7407f88ffc3dc302283cdc8964fdab8d992953c83"
+dependencies = [
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "lzma-rust2"
 version = "0.15.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3742,6 +3745,7 @@ dependencies = [
  "listeners",
  "log",
  "lopdf",
+ "lunar-lite",
  "md-5 0.11.0",
  "ndarray",
  "objc2 0.6.4",
@@ -3767,7 +3771,6 @@ dependencies = [
  "tokenizers",
  "tokio",
  "trash",
- "tyme4rs",
  "ureq",
  "url",
  "windows 0.61.3",
@@ -7414,16 +7417,6 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-
-[[package]]
-name = "tyme4rs"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8a7e9021709b4a47db2fe1c5ee94f1ae9f50bbf96c9884be5dbb225297f4c84"
-dependencies = [
- "lazy_static",
- "regex",
-]
 
 [[package]]
 name = "typed-path"

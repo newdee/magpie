@@ -3,22 +3,21 @@
 //! leap 0/1, day). For checking chinese_calendar.rs against another
 //! implementation, e.g. .NET's ChineseLunisolarCalendar.
 use chrono::{Datelike, NaiveDate};
-use tyme4rs::tyme::solar::SolarDay;
+use lunar_lite::{solar_to_lunar, SolarDate};
 
 fn main() {
     let mut d = NaiveDate::from_ymd_opt(1901, 2, 19).unwrap();
     let end = NaiveDate::from_ymd_opt(2100, 12, 31).unwrap();
     let mut out = String::new();
     while d <= end {
-        let l = SolarDay::from_ymd(d.year() as isize, d.month() as usize, d.day() as usize).get_lunar_day();
-        let m = l.get_lunar_month();
+        let l = solar_to_lunar(SolarDate { year: d.year(), month: d.month() as u8, day: d.day() as u8 }).unwrap();
         out.push_str(&format!(
             "{} {} {} {} {}\n",
             d.format("%Y-%m-%d"),
-            m.get_lunar_year().get_year(),
-            m.get_month(),
-            u8::from(m.is_leap()),
-            l.get_day()
+            l.year,
+            l.month,
+            u8::from(l.is_leap_month),
+            l.day
         ));
         d = d.succ_opt().unwrap();
     }

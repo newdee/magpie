@@ -58,7 +58,7 @@ dirs = "7.0.0"
 # secret shapes in clipboard text (secrets.rs); already in the tree via tokenizers
 regex = "1"
 # 农历, 节气 and festivals, computed locally (chinese_calendar.rs); MIT
-tyme4rs = "1.5"
+lunar-lite = "2.1"
 # where a download came from (origin.rs); already in the tree via reqwest
 url = "2.5"
 # GBK entry names in zips (files.rs); already in the tree via reqwest and lopdf
