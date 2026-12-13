@@ -50,7 +50,20 @@ pub fn open_in_memory() -> Result<Connection> {
     Ok(conn)
 }
 
+/// Bring the schema up to date. Every open runs it, and the indexer, the
+/// bookmark sync and the video pass open the database at the same moment, so
+/// it runs as one write transaction: a second open waits for the first
+/// (busy_timeout) instead of interleaving with it. Several steps check and
+/// then change (drop and remake a trigger, add a missing column), and two
+/// opens interleaving them failed with `already exists` or `duplicate column`.
 fn migrate(conn: &Connection) -> Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .context("start the migration")?;
+    migrate_steps(&tx)?;
+    tx.commit().context("commit the migration")
+}
+
+fn migrate_steps(conn: &Connection) -> Result<()> {
     // additive migration for dbs created before thumbnails existed
     let _ = conn.execute("ALTER TABLE files ADD COLUMN thumb BLOB", []);
     // mtime at which OCR last ran for this file (NULL = never); files are
@@ -736,6 +749,41 @@ pub fn build_fts_query(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Several threads open the same database at once, as the indexer, the
+    /// bookmark sync and the video pass do at startup: every open succeeds.
+    /// The migration once ran statement by statement, and two of them could
+    /// interleave (`trigger files_rev_au already exists`, `duplicate column`).
+    #[test]
+    fn concurrent_opens_all_succeed() {
+        const ROUNDS: usize = 20;
+        const THREADS: usize = 8;
+        let dir = std::env::temp_dir().join(format!("magpie-db-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut failures = Vec::new();
+        for round in 0..ROUNDS {
+            let path = dir.join(format!("r{round}.db"));
+            // a database from before the newer columns: they get added now
+            {
+                let conn = open(&path).unwrap();
+                conn.execute_batch("ALTER TABLE history DROP COLUMN description").unwrap();
+            }
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+            let handles: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    let (path, barrier) = (path.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        open(&path).map(|_| ()).map_err(|e| format!("{e:#}"))
+                    })
+                })
+                .collect();
+            failures.extend(handles.into_iter().filter_map(|h| h.join().unwrap().err()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(failures.is_empty(), "{} of {} opens failed, first: {}", failures.len(), ROUNDS * THREADS, failures[0]);
+    }
 
     #[test]
     fn zips_indexed_without_their_list_are_walked_again_once() {
