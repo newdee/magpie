@@ -2,6 +2,10 @@
 
 use crate::*;
 
+/// The longest side of an image in the preview, in pixels: the pane is 372
+/// logical pixels wide.
+const PREVIEW_IMAGE_SIDE: u32 = 560;
+
 /// Thumbnail of a query image for the input-row chip. Read-only, never stored.
 // async: decodes an image from disk, off the main thread
 #[tauri::command(async)]
@@ -87,7 +91,7 @@ pub(crate) async fn get_preview(
             if files::is_image_ext(ext.as_deref()) {
                 // large preview rendered fresh from disk (index only keeps 96px)
                 let b64 = tokio::task::spawn_blocking(move || {
-                    files::preview_b64_for(std::path::Path::new(&path), 560)
+                    files::preview_b64_for(std::path::Path::new(&path), PREVIEW_IMAGE_SIDE)
                 })
                 .await
                 .map_err(err_str)?;
@@ -127,18 +131,23 @@ pub(crate) async fn get_preview(
             }))
         }
         "clip" => {
-            // image clips: the stored full-size JPEG; text clips carry their
-            // content in the hit already
-            match clips::image_clip_jpeg(&conn, id).map_err(err_str)? {
-                Some(jpeg) => {
-                    use base64::Engine;
-                    Ok(json!({
-                        "kind": "image",
-                        "image": base64::engine::general_purpose::STANDARD.encode(jpeg),
-                    }))
-                }
-                None => Ok(json!({ "kind": "none" })),
-            }
+            // image clips: the stored JPEG (up to 1600 px a side, see
+            // clips.rs), made as small as an image file's preview: the pane
+            // is a few hundred pixels wide, and the palette sends the pane's
+            // window the whole preview on every change (#27, ~31 ms a MB
+            // measured; a stored screenshot is hundreds of KB, a busy photo
+            // more). Text clips carry their content in the hit already.
+            let Some(jpeg) = clips::image_clip_jpeg(&conn, id).map_err(err_str)? else {
+                return Ok(json!({ "kind": "none" }));
+            };
+            drop(conn); // decoding takes a moment; nobody waits on the db for it
+            let b64 = tokio::task::spawn_blocking(move || files::preview_b64_from_bytes(&jpeg, PREVIEW_IMAGE_SIDE))
+                .await
+                .map_err(err_str)?;
+            Ok(match b64 {
+                Some(b64) => json!({ "kind": "image", "image": b64 }),
+                None => json!({ "kind": "none" }),
+            })
         }
         "video" => {
             let shots = shots_json(&conn, id).map_err(err_str)?;

@@ -33,6 +33,7 @@ pub mod mcp;
 mod wayland_hotkey;
 mod watch;
 mod commands;
+mod preview_window;
 
 use commands::*;
 
@@ -286,19 +287,13 @@ fn refresh_tray_menu(app: &AppHandle, lang: &str) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The palette's footprint with the preview pane open, in logical pixels.
-/// Mirrors WINDOW_WIDTH + PREVIEW_PANE_WIDTH in src/App.tsx; `show_window`
-/// centres this box so the pane can open with a pure rightward resize.
-const PREVIEW_TOTAL_WIDTH: f64 = 1092.0;
-
 /// Where a palette should sit once it has been resized.
 ///
-/// The left edge stays pinned: `show_window` already reserved room for the
-/// pane, so growing rightwards into it is the normal case and nothing should
-/// move. The clamp is the safety net for a display too small for the reserved
-/// box, or a palette dragged against an edge before opening the pane. Sizes
-/// are the REQUESTED ones, not re-read from the window: macOS applies
-/// `set_size` asynchronously, and geometry read straight after it is stale.
+/// The top-left corner stays pinned: the palette grows and shrinks downwards
+/// as results come and go. The clamp is the safety net for a palette dragged
+/// against an edge, or one grown past the bottom of the screen. Sizes are the
+/// REQUESTED ones, not re-read from the window: macOS applies `set_size`
+/// asynchronously, and geometry read straight after it is stale.
 fn placed_after_resize(
     pos: (i32, i32),
     after: (i32, i32),
@@ -565,36 +560,24 @@ mod search_cancel_tests {
 
 #[cfg(test)]
 mod placement_tests {
-    use super::{placed_after_resize, PREVIEW_TOTAL_WIDTH};
+    use super::placed_after_resize;
 
     const HD: Option<((i32, i32), (i32, i32))> = Some(((0, 0), (1366, 768)));
 
     #[test]
-    fn growing_into_the_reserved_box_never_moves_the_window() {
-        // show_window seats a 720-wide palette at the left edge of the centred
-        // 1092 box: x = (2560 - 1092) / 2 = 734. Opening the pane grows into
-        // room that is already reserved, so the position must not change.
+    fn growing_downwards_never_moves_a_centred_palette() {
+        // a 720-wide palette centred on 2560: x = 920. More results make it
+        // taller, never wider (the preview is its own window, #27)
         let wide = Some(((0, 0), (2560, 1440)));
-        assert_eq!(
-            placed_after_resize((734, 456), (1092, 480), wide),
-            (734, 456)
-        );
-        // and the whole box sits centred: 734 + 1092 = 1826, 2560 - 1826 = 734
-        assert_eq!(2560 - (734 + 1092), 734);
-    }
-
-    #[test]
-    fn the_reserved_box_fits_a_1366_screen() {
-        // x = (1366 - 1092) / 2 = 137, and 137 + 1092 = 1229 <= 1366, so
-        // opening the pane must stay put
-        assert_eq!(placed_after_resize((137, 200), (1092, 480), HD), (137, 200));
+        assert_eq!(placed_after_resize((920, 316), (720, 620), wide), (920, 316));
+        assert_eq!(2560 - (920 + 720), 920, "centred: the same room on both sides");
     }
 
     #[test]
     fn a_palette_dragged_against_the_right_edge_is_pulled_back() {
-        let (x, _) = placed_after_resize((640, 200), (1092, 480), HD);
-        assert_eq!(x, 274, "clamped so the right edge lands exactly on 1366");
-        assert_eq!(x + 1092, 1366);
+        let (x, _) = placed_after_resize((1000, 200), (720, 480), HD);
+        assert_eq!(x, 646, "clamped so the right edge lands exactly on 1366");
+        assert_eq!(x + 720, 1366);
     }
 
     #[test]
@@ -619,28 +602,20 @@ mod placement_tests {
     fn a_second_monitor_clamps_to_its_own_offset() {
         // a 1366-wide display sitting to the right of a 2560-wide primary
         let right = Some(((2560, 0), (1366, 768)));
-        let (x, y) = placed_after_resize((2883, 200), (1092, 480), right);
-        assert_eq!((x, y), (2834, 200));
-        assert!(x >= 2560 && x + 1092 <= 2560 + 1366);
+        let (x, y) = placed_after_resize((3300, 200), (720, 480), right);
+        assert_eq!((x, y), (3206, 200));
+        assert!(x >= 2560 && x + 720 <= 2560 + 1366);
     }
 
     #[test]
     fn no_monitor_information_leaves_the_window_alone() {
-        assert_eq!(placed_after_resize((323, 200), (1092, 480), None), (323, 200));
+        assert_eq!(placed_after_resize((323, 200), (720, 480), None), (323, 200));
     }
 
     #[test]
-    fn shrinking_back_keeps_the_left_edge() {
-        // close the pane: the palette stays where its left edge always was
+    fn shrinking_keeps_the_top_left_corner() {
         let wide = Some(((0, 0), (2560, 1440)));
-        assert_eq!(placed_after_resize((734, 456), (720, 480), wide), (734, 456));
-    }
-
-    #[test]
-    fn the_reserved_width_matches_the_frontend_constants() {
-        // WINDOW_WIDTH (720) + PREVIEW_PANE_WIDTH (372) in src/App.tsx; the
-        // static sweep checks the TS side, this pins the Rust side to it
-        assert_eq!(PREVIEW_TOTAL_WIDTH, 1092.0);
+        assert_eq!(placed_after_resize((920, 316), (720, 96), wide), (920, 316));
     }
 }
 
@@ -710,8 +685,11 @@ fn log_handoff(what: &str, why: &str, r: &Result<(), String>) {
 
 /// Hide the palette window. Every hide goes through here so the page hears
 /// of it ("palette-hidden") and can drop what should not outlive a summon,
-/// such as the preview pane (#13), while the window is out of sight.
+/// such as the preview pane (#13), while the window is out of sight. The
+/// pane's own window (#27) goes first, so it is never left without the
+/// palette.
 fn hide_palette(app: &AppHandle) {
+    preview_window::hide_preview_window(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }
@@ -735,6 +713,18 @@ fn dismiss(app: AppHandle) {
     dismiss_palette(&app);
 }
 
+/// The page puts the palette away: after an action (open, copy, paste), or
+/// when it lost the focus (hide on click-out). The window only, as the app
+/// that took the focus has it already. A hide for the focus goes in the log:
+/// a palette that seemed to vanish on its own (#20) is told apart by it.
+#[tauri::command]
+fn hide_palette_window(app: AppHandle, lost_focus: bool) {
+    if lost_focus {
+        log::info!("palette hidden: it lost the focus");
+    }
+    hide_palette(&app);
+}
+
 /// The summon a paint is awaited for (#10). On macOS a hidden window is not
 /// drawn: the page's timers run, but a frame asked for at the hide comes only
 /// with the next summon (measured on a macOS runner: 4.0-4.3 s after 4 s
@@ -743,21 +733,51 @@ fn dismiss(app: AppHandle) {
 /// back, the stale frame first. A summon keeps the window transparent until
 /// the page says it has painted ([`palette_painted`], 48-125 ms there) or
 /// [`REVEAL_FALLBACK`] passes. 0 = none pending. Windows and Linux are left
-/// as they were: nothing waits.
-static REVEAL_PENDING: AtomicU64 = AtomicU64::new(0);
+/// as they were: nothing waits. The preview pane's window (#27) is hidden
+/// and shown the same way and waits the same way, on its own slot.
+///
+/// Not so on a Mac with a real display (2026-12-14, a MacBook Pro, the
+/// installed app and a test build alike): the page gets "palette-shown" in
+/// 1-8 ms, but its animation frames do not come while the window is
+/// transparent (alpha 0, and 0.02 too), so no paint is ever reported and
+/// every summon waits the full fallback. Open, see docs/ACCEPTANCE.md.
+static REVEAL_PENDING: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 #[cfg(target_os = "macos")]
 static REVEAL_SEQ: AtomicU64 = AtomicU64::new(0);
-/// When the pending summon began, for the log line that says how long the
+/// When the pending showing began, for the log line that says how long the
 /// paint took (a slow or missing one is what a stale frame would come from).
-static REVEAL_SINCE: StdMutex<Option<std::time::Instant>> = StdMutex::new(None);
+static REVEAL_SINCE: [StdMutex<Option<std::time::Instant>>; 2] = [StdMutex::new(None), StdMutex::new(None)];
 /// The longest a summon stays transparent when no paint is reported: past
 /// the slowest answer measured, short enough that a page that never answers
 /// (still loading at launch) costs a fifth of a second.
 #[cfg(target_os = "macos")]
 const REVEAL_FALLBACK: std::time::Duration = std::time::Duration::from_millis(200);
 
-fn reveal_elapsed_ms() -> u128 {
-    REVEAL_SINCE
+/// A window that waits to be painted before it is seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pane {
+    Palette,
+    Preview,
+}
+
+impl Pane {
+    const ALL: [Pane; 2] = [Pane::Palette, Pane::Preview];
+
+    fn slot(self) -> usize {
+        self as usize
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn label(self) -> &'static str {
+        match self {
+            Pane::Palette => "main",
+            Pane::Preview => preview_window::PREVIEW_LABEL,
+        }
+    }
+}
+
+fn reveal_elapsed_ms(pane: Pane) -> u128 {
+    REVEAL_SINCE[pane.slot()]
         .lock()
         .ok()
         .and_then(|g| *g)
@@ -765,11 +785,11 @@ fn reveal_elapsed_ms() -> u128 {
         .unwrap_or(0)
 }
 
-/// Set the palette window's opacity (0 to 1); see [`REVEAL_PENDING`].
+/// Set a window's opacity (0 to 1); see [`REVEAL_PENDING`].
 #[cfg(target_os = "macos")]
-fn set_palette_alpha(app: &AppHandle, alpha: f64) {
+fn set_window_alpha(app: &AppHandle, pane: Pane, alpha: f64) {
     use objc2_app_kit::NSWindow;
-    let Some(w) = app.get_webview_window("main") else { return };
+    let Some(w) = app.get_webview_window(pane.label()) else { return };
     let w2 = w.clone();
     let _ = w.run_on_main_thread(move || {
         let Ok(ptr) = w2.ns_window() else { return };
@@ -779,58 +799,67 @@ fn set_palette_alpha(app: &AppHandle, alpha: f64) {
     });
 }
 
-/// End the wait for summon `seq`, if it is still the one pending. Returns
-/// whether it was.
-fn reveal(app: &AppHandle, seq: u64) -> bool {
-    if seq == 0
-        || REVEAL_PENDING
-            .compare_exchange(seq, 0, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-    {
-        return false;
+/// End the wait numbered `seq`, if it is still pending. Returns the window
+/// it was for.
+fn reveal(app: &AppHandle, seq: u64) -> Option<Pane> {
+    if seq == 0 {
+        return None;
     }
+    let pane = Pane::ALL.into_iter().find(|p| {
+        REVEAL_PENDING[p.slot()]
+            .compare_exchange(seq, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    })?;
     #[cfg(target_os = "macos")]
-    set_palette_alpha(app, 1.0);
+    set_window_alpha(app, pane, 1.0);
     #[cfg(not(target_os = "macos"))]
     let _ = app;
-    true
+    Some(pane)
 }
 
-/// The page has painted what summon `seq` shows: the window can be seen.
+/// A page has painted what showing `seq` shows: the window can be seen.
 #[tauri::command]
 fn palette_painted(app: AppHandle, seq: u64) {
-    if reveal(&app, seq) {
-        log::info!("palette painted {} ms after the summon", reveal_elapsed_ms());
+    match reveal(&app, seq) {
+        Some(Pane::Palette) => log::info!("palette painted {} ms after the summon", reveal_elapsed_ms(Pane::Palette)),
+        Some(Pane::Preview) => log::info!("preview painted {} ms after it was opened", reveal_elapsed_ms(Pane::Preview)),
+        None => {}
     }
 }
 
-/// Start the wait for a paint before the window is shown (macOS only, see
-/// [`REVEAL_PENDING`]). Returns the summon's number, sent with
-/// "palette-shown" so the page can answer for it; 0 when nothing waits.
-fn begin_reveal(app: &AppHandle) -> u64 {
+/// Start the wait for a paint before `pane`'s window is shown (macOS only,
+/// see [`REVEAL_PENDING`]). Returns the wait's number, sent with
+/// "palette-shown" or "preview-shown" so the page can answer for it; 0 when
+/// nothing waits. Numbers are unique across both windows.
+pub(crate) fn begin_reveal(app: &AppHandle, pane: Pane) -> u64 {
     #[cfg(target_os = "macos")]
     {
         let seq = REVEAL_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-        REVEAL_PENDING.store(seq, Ordering::SeqCst);
-        if let Ok(mut g) = REVEAL_SINCE.lock() {
+        REVEAL_PENDING[pane.slot()].store(seq, Ordering::SeqCst);
+        if let Ok(mut g) = REVEAL_SINCE[pane.slot()].lock() {
             *g = Some(std::time::Instant::now());
         }
-        set_palette_alpha(app, 0.0);
+        set_window_alpha(app, pane, 0.0);
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(REVEAL_FALLBACK);
-            if reveal(&app, seq) {
-                log::warn!(
+            match reveal(&app, seq) {
+                Some(Pane::Palette) => log::warn!(
                     "no paint reported {} ms after the summon; palette shown anyway",
-                    reveal_elapsed_ms()
-                );
+                    reveal_elapsed_ms(Pane::Palette)
+                ),
+                Some(Pane::Preview) => log::warn!(
+                    "no paint reported {} ms after the preview was opened; shown anyway",
+                    reveal_elapsed_ms(Pane::Preview)
+                ),
+                None => {}
             }
         });
         seq
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
+        let _ = (app, pane);
         0
     }
 }
@@ -905,22 +934,17 @@ fn show_window(app: &AppHandle) {
                 })
             })
             .or_else(|| w.current_monitor().ok().flatten());
-        if let (Some(monitor), Ok(size)) = (monitor, w.outer_size()) {
-            let mp = monitor.position();
-            let ms = monitor.size();
-            // Centre the box the palette can GROW into, not the palette
-            // itself. The preview pane extends the window to the right, and
-            // moving the window at that moment does not work everywhere
-            // (macOS applies set_size asynchronously, so a reposition
-            // computed right after it reads stale geometry). Reserving the
-            // expanded footprint up front means opening and closing the pane
-            // is a pure resize with the left edge pinned: nothing has to
-            // move, on any platform. The palette sits slightly left of
-            // centre as a result; the pane opens into the reserved half.
-            let reserved = (PREVIEW_TOTAL_WIDTH * monitor.scale_factor()) as i32;
-            let span = reserved.max(size.width as i32);
-            let x = mp.x + ((ms.width as i32 - span) / 2).max(0);
-            let y = mp.y + (ms.height as f64 * 0.22) as i32;
+        // The palette itself is centred (#27): the preview pane is a window
+        // of its own beside it, so nothing has to be reserved for it, except
+        // on a screen too narrow for both (see palette_origin). Sized from
+        // the palette's known width, not read back from the window, which
+        // can be a resize behind on macOS.
+        if let Some(monitor) = monitor {
+            let (mp, ms) = (monitor.position(), monitor.size());
+            let scale = monitor.scale_factor();
+            let area = preview_window::Rect { x: mp.x, y: mp.y, w: ms.width as i32, h: ms.height as i32 };
+            let palette_w = (preview_window::PALETTE_WIDTH * scale).round() as i32;
+            let (x, y) = preview_window::palette_origin(area, palette_w, scale);
             let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
         }
         // above everything, on every summon: re-assert topmost (another app
@@ -931,7 +955,14 @@ fn show_window(app: &AppHandle) {
         allow_over_fullscreen(&w);
         // transparent until the page has painted this summon (#10); set
         // before anything orders the window in, the app unhide included
-        let seq = if w.is_visible().unwrap_or(false) { 0 } else { begin_reveal(app) };
+        let seq = if w.is_visible().unwrap_or(false) {
+            0
+        } else {
+            // a pane left out by a hide magpie did not make (the OS, another
+            // tool) does not come back with the palette
+            preview_window::hide_preview_window(app);
+            begin_reveal(app, Pane::Palette)
+        };
         // a dismissal hid the whole app on macOS (#9): bring it back first
         #[cfg(target_os = "macos")]
         let _ = app.show();
@@ -961,6 +992,9 @@ fn describe_request(req: &cli::Request) -> String {
     }
     if req.query.is_some() {
         parts.push("--query".into());
+    }
+    if req.preview {
+        parts.push("--preview".into());
     }
     parts.join(" ")
 }
@@ -1321,11 +1355,31 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                dismiss_palette(window.app_handle());
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                // kept for the session: closing either window only hides it
+                if window.label() == preview_window::PREVIEW_LABEL {
+                    preview_window::hide_preview_window(window.app_handle());
+                } else {
+                    dismiss_palette(window.app_handle());
+                }
                 api.prevent_close();
             }
+            // the preview pane follows the palette: a drag, a longer list,
+            // another display's scale (#27)
+            tauri::WindowEvent::Moved(_)
+            | tauri::WindowEvent::Resized(_)
+            | tauri::WindowEvent::ScaleFactorChanged { .. }
+                if window.label() == "main" =>
+            {
+                preview_window::follow_palette(window.app_handle());
+            }
+            // the pane itself moved onto a display of another scale, and the
+            // system resized it to match: put it back to the size it should be
+            tauri::WindowEvent::ScaleFactorChanged { .. } if window.label() == preview_window::PREVIEW_LABEL => {
+                preview_window::follow_palette(window.app_handle());
+            }
+            _ => {}
         })
         .invoke_handler(commands::invoke_handler())
         .build(tauri::generate_context!())

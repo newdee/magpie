@@ -251,6 +251,9 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
             .unwrap_or(false),
         "term_notify": term_notify_on(&conn),
         "window_corners": WINDOW_CORNERS.get().copied(),
+        // the preview pane in a window of its own beside the palette (#27);
+        // false where windows cannot be placed (GTK on Wayland)
+        "preview_window": crate::preview_window::preview_has_window(),
         // Wayland: how the summon key is bound (None elsewhere)
         "wayland_hotkey": wayland_hotkey::status(),
         // the tips on the empty box join in on the first day of a term

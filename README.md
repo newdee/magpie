@@ -157,7 +157,7 @@ Solar term reminders arrive after 9 a.m. on the first day of each of the 24 term
 
 ## Using the palette
 
-**Preview and actions.** Press `→` to see highlighted file text, full-size images, video shots, the start of a README or a full clip. For files with no renderable content, the preview shows the folder, size and modification time. If the browser recorded a download's source, the preview links back to it. Web previews show the site, Firefox's saved summary when available, the bookmark's location and date, and the local visit count, including the first and last recorded dates.
+**Preview and actions.** Press `→` to see highlighted file text, full-size images, video shots, the start of a README or a full clip. The preview opens in its own panel beside the search window (on Linux under Wayland, inside the search window). The search window stays centred on screens at least 1336 px wide; on narrower screens the search window and the preview are centred together. For files with no renderable content, the preview shows the folder, size and modification time. If the browser recorded a download's source, the preview links back to it. Web previews show the site, Firefox's saved summary when available, the bookmark's location and date, and the local visit count, including the first and last recorded dates.
 
 Use `Ctrl+K` (`⌘K` on macOS) for actions such as opening a result, revealing a file, copying its path or the file itself, or opening its folder in a terminal. You can open a file in an installed editor (VS Code, Cursor, Trae, Zed, Sublime Text and others), move it to Trash or Recycle Bin with a second `Enter`, or launch an app as administrator on Windows. Other actions include copying a clone command or Markdown link, saving a copied image, pinning or deleting a clip, and ending a process.
 
@@ -213,6 +213,7 @@ A second invocation of `magpie` passes its arguments to the running instance. Us
 - `magpie --toggle` shows or hides the palette.
 - `magpie --source clips` opens a tab. The supported values are `local`, `stars`, `web` and `clips`.
 - `magpie --query "invoice"` pre-fills the box. You can combine it with `--source`.
+- `magpie --query "invoice" --preview` also opens the preview of the first result.
 
 On Wayland, the desktop manages the shortcut. For sway and Hyprland, magpie binds the shortcut and floats the window through IPC, without editing your configuration files. Changing the shortcut in Settings updates the binding. On niri, GNOME and KDE, see Settings → Summon shortcut for the command to bind. For niri, Settings supplies the lines for `config.kdl`.
 

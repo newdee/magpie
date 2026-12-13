@@ -941,9 +941,25 @@ fn image_doc_hash(path: &str, mtime: i64, size: i64) -> String {
 /// Large JPEG preview (bounded by `max` px) of an image file, base64 — the
 /// index only keeps 96px thumbs, so the preview pane re-reads the disk.
 pub fn preview_b64_for(path: &Path, max: u32) -> Option<String> {
+    jpeg_b64(&image::open(path).ok()?.thumbnail(max, max))
+}
+
+/// An image clip's preview from its stored bytes: at most `max` pixels a
+/// side. Unlike [`preview_b64_for`] a smaller image keeps its size, as the
+/// pane always showed a clip (`max-width`, never stretched).
+pub fn preview_b64_from_bytes(bytes: &[u8], max: u32) -> Option<String> {
+    let img = image::load_from_memory(bytes).ok()?;
+    if img.width() > max || img.height() > max {
+        jpeg_b64(&img.thumbnail(max, max))
+    } else {
+        jpeg_b64(&img)
+    }
+}
+
+/// An image as a JPEG, base64.
+fn jpeg_b64(img: &image::DynamicImage) -> Option<String> {
     use base64::Engine;
-    let img = image::open(path).ok()?;
-    let big = img.thumbnail(max, max).to_rgb8();
+    let big = img.to_rgb8();
     let mut out = std::io::Cursor::new(Vec::new());
     big.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
     Some(base64::engine::general_purpose::STANDARD.encode(out.into_inner()))
@@ -1553,6 +1569,32 @@ pub fn newest_in(dir: &Path, limit: usize) -> Vec<RecentFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An image clip's preview (#27): a large stored JPEG comes back at most
+    /// `max` a side, its shape kept; a small one keeps its size; bytes that
+    /// are no image give None.
+    #[test]
+    fn preview_from_bytes_shrinks_only_large_images() {
+        use base64::Engine;
+        let jpeg = |w: u32, h: u32| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(w, h, image::Rgb([200, 40, 30]))
+                .write_to(&mut out, image::ImageFormat::Jpeg)
+                .unwrap();
+            out.into_inner()
+        };
+        let size_of = |b64: String| {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+            let img = image::load_from_memory(&bytes).unwrap();
+            (img.width(), img.height())
+        };
+        let big = jpeg(3024, 1964);
+        let small_b64 = preview_b64_from_bytes(&big, 560).unwrap();
+        assert_eq!(size_of(small_b64.clone()), (560, 364));
+        assert!(small_b64.len() * 4 < big.len() * 3, "smaller than the original's base64");
+        assert_eq!(size_of(preview_b64_from_bytes(&jpeg(120, 80), 560).unwrap()), (120, 80));
+        assert_eq!(preview_b64_from_bytes(b"not an image", 560), None);
+    }
 
     #[test]
     fn newest_in_lists_the_newest_finished_files() {

@@ -18,6 +18,8 @@ pub struct Request {
     pub source: Option<String>,
     /// Text to put in the search box.
     pub query: Option<String>,
+    /// Open the preview of the first result (#27).
+    pub preview: bool,
 }
 
 impl Request {
@@ -25,9 +27,10 @@ impl Request {
         *self == Request::default()
     }
 
-    /// Asks for a tab or a query: the palette must show and the page apply it.
+    /// Asks for a tab, a query or the preview: the palette must show and the
+    /// page apply it.
     pub fn opens_something(&self) -> bool {
-        self.source.is_some() || self.query.is_some()
+        self.source.is_some() || self.query.is_some() || self.preview
     }
 }
 
@@ -70,6 +73,7 @@ where
         };
         match name.as_str() {
             "--toggle" => req.toggle = true,
+            "--preview" => req.preview = true,
             "--source" | "--tab" => {
                 if let Some(v) = take_value(inline, &mut it) {
                     req.source = source_id(&v).map(str::to_string);
@@ -122,6 +126,19 @@ mod tests {
         assert_eq!(r.query.as_deref(), Some("tauri"));
         // `--query=` gives an empty box, which is a request too
         assert_eq!(parse(["--query="]).query.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn preview_asks_for_the_palette_too() {
+        let r = parse(["--query", "invoice", "--preview"]);
+        assert!(r.preview && r.opens_something());
+        assert_eq!(r.query.as_deref(), Some("invoice"));
+        assert!(parse(["--preview"]).opens_something());
+        // `--preview` never takes the next flag's value, nor is taken as one
+        let r = parse(["--query", "--preview"]);
+        assert_eq!(r.query, None);
+        assert!(r.preview);
+        assert!(!parse(["--toggle"]).preview);
     }
 
     #[test]

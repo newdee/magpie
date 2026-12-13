@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -432,6 +432,8 @@ interface LaunchRequest {
   toggle: boolean;
   source: string | null;
   query: string | null;
+  /// open the preview of the first result (`--preview`, #27)
+  preview?: boolean;
 }
 
 /// The summon key on a Wayland desktop (src-tauri/src/wayland_hotkey.rs).
@@ -493,6 +495,9 @@ interface Status {
   /// Windows: "round" when the system rounds the window (11), "square" when
   /// it cannot (10); absent elsewhere, where the CSS radius stands
   window_corners?: "round" | "square" | null;
+  /// false where the preview pane cannot have a window of its own beside the
+  /// palette (GTK on Wayland, #27): it is a column inside the palette there
+  preview_window?: boolean;
   /// Linux on Wayland: how the summon key is bound there (#15); absent
   /// elsewhere, where the ordinary key grab works
   wayland_hotkey?: WaylandHotkeyInfo | null;
@@ -526,13 +531,15 @@ interface LocalProgress {
 
 const PAGE = 8;
 const WINDOW_WIDTH = 720;
-// the palette keeps its own width and the preview pane is added beside it, so
-// the tab strip and the query row never reflow when the pane opens
+// The app shows the preview pane in a window of its own beside the palette
+// (#27, preview_window.rs). Where there is no such window (the browser demo,
+// one page; GTK on Wayland, where the compositor places windows) the pane is a
+// column inside the palette, which widens by PREVIEW_PANE_WIDTH for it, and
+// the list area is at least PREVIEW_MIN_HEIGHT tall while it is open, so a
+// single result still gets a preview worth reading (about 12 lines of text).
 const PREVIEW_PANE_WIDTH = 372;
-const WINDOW_WIDTH_PREVIEW = WINDOW_WIDTH + PREVIEW_PANE_WIDTH;
-// the list area is at least this tall while the pane is open, so a single
-// result still gets a preview worth reading (about 12 lines of text)
 const PREVIEW_MIN_HEIGHT = 260;
+const DEMO = !!import.meta.env.VITE_DEMO;
 
 /// What the index knows about a web address (webinfo.rs).
 interface WebInfo {
@@ -1139,6 +1146,8 @@ export default function App() {
   // hit's content renders beside the list. Backend data only for kinds whose
   // content is not already in the hit (file text/image, video shots, repo).
   const [previewOpen, setPreviewOpen] = useState(false);
+  // a `--preview` request waiting for the summon it comes with
+  const previewOnSummonRef = useRef(false);
   // Whether the palette is on screen, and how many times it has been summoned.
   // Out of sight nothing on it should tick; each summon starts the tips afresh
   // (#13: the first tip could go within a second of opening).
@@ -1183,10 +1192,15 @@ export default function App() {
   useEffect(() => {
     cancelNoteSaved();
   }, [query, cancelNoteSaved]);
-  const hidePalette = useCallback(async () => {
-    await getCurrentWindow().hide();
-    onPaletteHidden();
-  }, [onPaletteHidden]);
+  // through the backend, which puts the preview's window away with it (#27)
+  // and logs a hide for the lost focus
+  const hidePalette = useCallback(
+    async (lostFocus = false) => {
+      await invoke("hide_palette_window", { lostFocus });
+      onPaletteHidden();
+    },
+    [onPaletteHidden],
+  );
   // the window starts hidden (a launch at login is never summoned at once)
   useEffect(() => {
     void getCurrentWindow()
@@ -2005,7 +2019,16 @@ export default function App() {
       if (!focused) setRevealed((s) => (s.size ? new Set() : s));
       if (focused || !hideOnBlurRef.current || holdOpenCount > 0) return;
       timer = setTimeout(() => {
-        if (hideOnBlurRef.current && holdOpenCount === 0) hidePalette();
+        if (!hideOnBlurRef.current || holdOpenCount > 0) return;
+        // the focus also goes when the palette is put away (Esc, the
+        // summon key, an action): that hide is done, and hiding again
+        // would log a lost focus that never was and run onPaletteHidden twice
+        void getCurrentWindow()
+          .isVisible()
+          .then((shown) => {
+            if (shown && hideOnBlurRef.current && holdOpenCount === 0) void hidePalette(true);
+          })
+          .catch(() => {});
       }, 120);
     });
     return () => {
@@ -2023,8 +2046,8 @@ export default function App() {
     refreshStatus();
     refreshFolders();
     // a tab or a query the launch that started magpie asked for
-    const applyLaunchRequest = (r: LaunchRequest | null) => {
-      if (!r || (r.source == null && r.query == null)) return;
+    const applyLaunchRequest = (r: LaunchRequest | null, summonFollows: boolean) => {
+      if (!r || (r.source == null && r.query == null && !r.preview)) return;
       setShowSettings(false);
       setImageQuery(null);
       if (r.source != null) {
@@ -2035,8 +2058,19 @@ export default function App() {
         }
       }
       if (r.query != null) setQuery(r.query);
+      // `--preview`: open now, and for a second launch also on the summon
+      // the backend sends right after its request, which would otherwise put
+      // the pane away. Only then: the first launch's summon came before this
+      // page loaded, and a mark left for it would open the pane on some
+      // later, unrelated summon.
+      if (r.preview) {
+        previewOnSummonRef.current = summonFollows;
+        setPreviewOpen(true);
+      }
     };
-    void invoke<LaunchRequest | null>("take_launch_request").then(applyLaunchRequest).catch(() => {});
+    void invoke<LaunchRequest | null>("take_launch_request")
+      .then((r) => applyLaunchRequest(r, false))
+      .catch(() => {});
     const subs = [
       listen<StarsProgress>("sync-progress", (e) => {
         setStarsProgress(e.payload);
@@ -2095,8 +2129,10 @@ export default function App() {
           );
         }
         // hidden by something outside magpie (the OS, another tool): the
-        // pane goes now, before the window can be seen (above)
-        setPreviewOpen(false);
+        // pane goes now, before the window can be seen (above), unless the
+        // launch behind this summon asked for it (`--preview`)
+        setPreviewOpen(previewOnSummonRef.current);
+        previewOnSummonRef.current = false;
         inputRef.current?.focus();
         inputRef.current?.select();
         // on the first day of a solar term the palette opens on its couplet
@@ -2142,7 +2178,8 @@ export default function App() {
       }),
       // `magpie --source clips --query …` from a second launch (a key bound
       // in a window manager, a script): open on that tab with that query
-      listen<LaunchRequest>("open-request", (e) => applyLaunchRequest(e.payload)),
+      // (handle_request emits it just before show_window's "palette-shown")
+      listen<LaunchRequest>("open-request", (e) => applyLaunchRequest(e.payload, true)),
       // macOS would drop the copy chord for want of the Accessibility
       // permission: a hint row with a button to the settings page stays
       // until a selection search goes through or it is dismissed (#17)
@@ -2165,43 +2202,11 @@ export default function App() {
   // while the preview is open.
   const previewShown =
     previewOpen && !showSettings && (results.length > 0 || calcHit != null || bangHit != null);
-
-  // The window follows `previewShown` at once, but a resize lands a frame or
-  // more later (on macOS asynchronously). Laying the pane out before that
-  // squeezed it into the old narrow window, and it then jumped right as the
-  // window grew (#11). So while the window has yet to catch up the panel keeps
-  // the wide width and the window edge clips it: opening, the pane waits off
-  // screen and the widening window uncovers it; closing, the shrinking window
-  // covers it before the layout drops it.
-  const [windowWide, setWindowWide] = useState(false);
-  useEffect(() => {
-    if (import.meta.env.VITE_DEMO) {
-      // no real window in the demo: the page is as wide as the browser
-      setWindowWide(previewShown);
-      return;
-    }
-    let settle = 0;
-    const done = () => {
-      window.removeEventListener("resize", measure);
-      clearTimeout(settle);
-    };
-    function measure() {
-      const wide = window.innerWidth > (WINDOW_WIDTH + WINDOW_WIDTH_PREVIEW) / 2;
-      setWindowWide(wide);
-      if (wide === previewShown) done();
-    }
-    window.addEventListener("resize", measure);
-    // a window that never reaches the size (the page and the window
-    // disagreeing on the scale) must not strand the pane off screen
-    settle = window.setTimeout(() => {
-      done();
-      setWindowWide(previewShown);
-    }, 400);
-    measure();
-    return done;
-  }, [previewShown]);
-  const paneLaidOut = previewShown || windowWide;
-  const paneCatchingUp = paneLaidOut && previewShown !== windowWide;
+  // the pane as a column inside the palette, where it has no window (above)
+  const inlinePreview = DEMO || status?.preview_window === false;
+  const paneLaidOut = inlinePreview && previewShown;
+  const paneLaidOutRef = useRef(paneLaidOut);
+  paneLaidOutRef.current = paneLaidOut;
 
   // the panel's outline follows the window's (#16): on Windows the frosted
   // backdrop fills the window, so a CSS radius wider than the window's own
@@ -2213,18 +2218,17 @@ export default function App() {
     else document.documentElement.style.removeProperty("--radius");
   }, [windowCorners]);
 
-  // window size follows content; the preview pane widens the palette
-  const previewShownRef = useRef(previewShown);
-  previewShownRef.current = previewShown;
+  // the window's height follows the content; its width is the palette's
+  // alone (the preview pane has a window of its own, #27)
   const misfitNoted = useRef(false);
   const fitWindow = useCallback((recheck: boolean) => {
     const el = panelRef.current;
     if (!el) return;
     const h = Math.min(Math.max(el.offsetHeight, 96), 620);
-    const w = previewShownRef.current ? WINDOW_WIDTH_PREVIEW : WINDOW_WIDTH;
+    const w = paneLaidOutRef.current ? WINDOW_WIDTH + PREVIEW_PANE_WIDTH : WINDOW_WIDTH;
     // through the backend, not setSize: the backend skips no-op resizes and
-    // clamps the window back onto the screen when the reserved room (see
-    // show_window) is not there, e.g. after a drag against the screen edge.
+    // clamps the window back onto the screen, e.g. after a drag against the
+    // screen edge.
     // The page's own pixel ratio goes along: the window gets css × dpr
     // physical pixels, whatever scale factor the window believes it has (#16)
     invoke("resize_palette", { width: w, height: h, dpr: window.devicePixelRatio })
@@ -2402,6 +2406,91 @@ export default function App() {
     setQuery("");
     setImageQuery(null);
   }, []);
+
+  // The preview's own window (#27). What it shows is put together here,
+  // where the selection and everything fetched for it live, and sent over
+  // whole; that window only draws it and sends clicks back. It is out while
+  // the preview is open and there is a row to describe: a calculator answer
+  // alone has nothing to preview.
+  const previewModel = useMemo<PreviewModel | null>(() => {
+    if (inlinePreview || !previewShown || !selHit) return null;
+    return {
+      hit: selHit,
+      data: preview,
+      query,
+      clipText: selHit.kind === "clip" ? clipShown(selHit) : null,
+      revealed: selHit.kind === "clip" && revealed.has(selHit.id),
+      origin,
+      webInfo,
+      folderFiles,
+      look: {
+        theme,
+        lang: currentLang(),
+        radius: windowCorners === "round" ? "8px" : windowCorners === "square" ? "0px" : null,
+      },
+    };
+    // langPref: currentLang() changes with it
+  }, [inlinePreview, previewShown, selHit, preview, query, clipShown, revealed, origin, webInfo, folderFiles, theme, langPref, windowCorners]);
+  const previewModelRef = useRef(previewModel);
+  previewModelRef.current = previewModel;
+  // Every call to the pane's window goes through one chain, and each step
+  // does what the selection wants when it runs, not when it was queued:
+  // opening takes two calls (the content, then show) and closing one, so
+  // calls made side by side (→ then ← at once) could reach the window out
+  // of order and leave it showing after it was closed.
+  const previewChain = useRef<Promise<void>>(Promise.resolve());
+  // whether the window was asked to show and not put away since
+  const previewWindowOut = useRef(false);
+  const syncPreviewWindow = useCallback((step?: () => Promise<unknown>) => {
+    previewChain.current = previewChain.current
+      .then(async () => {
+        if (step) await step();
+        const m = previewModelRef.current;
+        if (m) {
+          // the content first, so the window has it before it is shown
+          await emitTo("preview", "preview-model", m);
+          if (!previewWindowOut.current) {
+            await invoke("show_preview");
+            previewWindowOut.current = true;
+          }
+        } else if (previewWindowOut.current) {
+          previewWindowOut.current = false;
+          await invoke("hide_preview");
+        }
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!DEMO) syncPreviewWindow();
+  }, [previewModel, syncPreviewWindow]);
+  // a page that starts (or reloads) has asked for no pane yet: one left out
+  // by the page before it would go on showing that page's row
+  useEffect(() => {
+    if (!DEMO) syncPreviewWindow(() => invoke("hide_preview"));
+  }, [syncPreviewWindow]);
+  useEffect(() => {
+    if (DEMO) return;
+    const subs = [
+      // the window was made by the first show_preview and has loaded: it
+      // missed the content sent before, and was not shown
+      listen("preview-ready", () =>
+        syncPreviewWindow(async () => {
+          previewWindowOut.current = false;
+        }),
+      ),
+      listen<PreviewAction>("preview-action", (e) => {
+        const a = e.payload;
+        if (a.kind === "reveal") toggleReveal(a.id);
+        else
+          invoke("open_repo", { url: a.url })
+            .then(() => finishAction())
+            .catch((err) => setLastError(String(err)));
+      }),
+    ];
+    return () => {
+      subs.forEach((p) => p.then((un) => un()));
+    };
+  }, [toggleReveal, finishAction, syncPreviewWindow]);
 
   /// Enter (or a click) on the calculator / transform row: copy the image
   /// (a QR code) or the value (a color's hex); an error copies nothing.
@@ -3926,7 +4015,6 @@ export default function App() {
       className={`panel ${showSettings ? "settings-mode" : ""} ${
         paneLaidOut ? "preview-open" : ""
       }`}
-      style={paneCatchingUp ? { minWidth: WINDOW_WIDTH_PREVIEW } : undefined}
       ref={panelRef}
       onKeyDown={onKeyDown}
     >
@@ -6753,16 +6841,17 @@ export default function App() {
             ))}
           </div>
           </div>
-          {/* outside .body-row, which is the action menu's positioning box:
+          {/* the demo only (the app gives the pane its own window, #27).
+              Outside .body-row, which is the action menu's positioning box:
               the pane sits in the panel's right padding, full height, not
               over the list (#11) */}
           {paneLaidOut && (
             <PreviewPane
-              hit={results[selected]}
+              hit={selHit}
               data={preview}
               query={query}
-              clipShown={clipShown}
-              revealed={revealed}
+              clipText={selHit?.kind === "clip" ? clipShown(selHit) : null}
+              revealed={selHit?.kind === "clip" && revealed.has(selHit.id)}
               onReveal={toggleReveal}
               origin={origin}
               webInfo={webInfo}
@@ -7201,11 +7290,32 @@ function AppIcon({ target, name }: { target: string; name: string }) {
   return <span className="app-icon app-monogram">{first}</span>;
 }
 
-function PreviewPane({
+/// What the preview pane draws for one selected row. Plain data, so the
+/// palette can send it to the pane's own window (#27) as an event.
+export interface PreviewModel {
+  hit: Hit;
+  /// what get_preview fetched for the row; null while it is still coming
+  data: Record<string, unknown> | null;
+  query: string;
+  /// a clip's text as the palette shows it: masked unless revealed
+  clipText: string | null;
+  /// a masked clip the user chose to see in full (#6)
+  revealed: boolean;
+  origin: FileOrigin | null;
+  webInfo: WebInfo | null;
+  folderFiles: FolderFile[] | null;
+  /// the palette's look, which the pane's window follows
+  look: { theme: Theme; lang: "en" | "zh"; radius: string | null };
+}
+
+/// A click in the pane's window, for the palette to carry out.
+export type PreviewAction = { kind: "reveal"; id: number } | { kind: "open-page"; url: string };
+
+export function PreviewPane({
   hit,
   data,
   query,
-  clipShown,
+  clipText,
   revealed,
   onReveal,
   origin,
@@ -7216,8 +7326,8 @@ function PreviewPane({
   hit: Hit | undefined;
   data: Record<string, unknown> | null;
   query: string;
-  clipShown: (c: ClipHit) => string;
-  revealed: ReadonlySet<number>;
+  clipText: string | null;
+  revealed: boolean;
   onReveal: (id: number) => void;
   origin: FileOrigin | null;
   webInfo: WebInfo | null;
@@ -7258,7 +7368,8 @@ function PreviewPane({
       ) : hit.kind === "clip" ? (
         <>
           <p className="pv-title">{t("Clipboard entry")}</p>
-          <pre className="pv-text">{clipShown(hit)}</pre>
+          {/* never the full text of a masked clip unless the palette says so */}
+          <pre className="pv-text">{clipText ?? hit.masked ?? hit.content}</pre>
           <p className="pv-meta">
             {relTimeUnix(hit.last_copied)} · ×{hit.copy_count}
             {hit.masked != null && (
@@ -7269,7 +7380,7 @@ function PreviewPane({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => onReveal(hit.id)}
                 >
-                  {revealed.has(hit.id) ? t("Hide the full text") : t("Show the full text")}
+                  {revealed ? t("Hide the full text") : t("Show the full text")}
                 </button>
               </>
             )}
