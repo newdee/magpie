@@ -469,12 +469,36 @@ pub fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether GitHub turned the stored token down (401) the last time it was
+/// used. Set by a failed sync, cleared by a sync that gets through and by a
+/// new token; while set, the launch sync does not try the dead token again.
+pub fn token_rejected(conn: &Connection) -> Result<bool> {
+    Ok(meta_get(conn, "token_rejected")?.as_deref() == Some("1"))
+}
+
+pub fn set_token_rejected(conn: &Connection, rejected: bool) -> Result<()> {
+    meta_set(conn, "token_rejected", if rejected { "1" } else { "0" })
+}
+
+/// The verdict of a sync that used `token`, recorded only while `token` is
+/// still the stored one: one statement, so a new token saved while the sync
+/// ran is never marked by the old one's 401. Returns whether it was recorded.
+pub fn set_token_rejected_for(conn: &Connection, token: &str, rejected: bool) -> Result<bool> {
+    let n = conn.execute(
+        "INSERT INTO meta(key, value)
+         SELECT 'token_rejected', ?2 WHERE (SELECT value FROM meta WHERE key = 'token') = ?1
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![token, if rejected { "1" } else { "0" }],
+    )?;
+    Ok(n > 0)
+}
+
 /// Disconnect GitHub (issue #6): the token, the account name, the star
 /// index with its READMEs and vectors, and which repos were opened. One
 /// transaction, so a crash leaves either the old account or none.
 pub fn forget_github(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute("DELETE FROM meta WHERE key IN ('token', 'username', 'last_sync')", [])?;
+    tx.execute("DELETE FROM meta WHERE key IN ('token', 'username', 'last_sync', 'token_rejected')", [])?;
     tx.execute("DELETE FROM repos", [])?; // chunks and FTS rows follow (cascade, trigger)
     tx.execute("DELETE FROM hit_stats WHERE kind = 'repo'", [])?;
     tx.commit()?;
@@ -946,6 +970,22 @@ mod tests {
         for (k, v) in [("token", "t"), ("username", "alice"), ("last_sync", "1"), ("ui_lang", "zh")] {
             meta_set(&conn, k, v).unwrap();
         }
+        assert!(!token_rejected(&conn).unwrap(), "unmarked until a 401");
+        set_token_rejected(&conn, true).unwrap();
+        assert!(token_rejected(&conn).unwrap(), "the verdict reads back");
+        set_token_rejected(&conn, false).unwrap();
+        assert!(!token_rejected(&conn).unwrap(), "and clears");
+        meta_set(&conn, "token_rejected", "garbage").unwrap();
+        assert!(!token_rejected(&conn).unwrap(), "an unreadable verdict is no verdict: the launch sync runs");
+        // a verdict counts only for the token stored now
+        set_token_rejected(&conn, false).unwrap();
+        assert!(!set_token_rejected_for(&conn, "old", true).unwrap(), "a replaced token's 401");
+        assert!(!token_rejected(&conn).unwrap(), "does not mark the new token");
+        assert!(set_token_rejected_for(&conn, "t", true).unwrap());
+        assert!(token_rejected(&conn).unwrap(), "the stored token's 401 does");
+        assert!(set_token_rejected_for(&conn, "t", false).unwrap());
+        assert!(!token_rejected(&conn).unwrap(), "and its success clears it");
+        set_token_rejected(&conn, true).unwrap();
         crate::frecency::record_use(&conn, "repo", "https://github.com/alice/scraper", 1).unwrap();
         crate::frecency::record_use(&conn, "app", "notepad", 1).unwrap();
 
@@ -953,9 +993,10 @@ mod tests {
         assert_eq!(repo_count(&conn).unwrap(), 0);
         assert!(fts_search(&conn, "scraping", 10).unwrap().is_empty());
         assert!(all_repo_chunk_embeddings(&conn).unwrap().is_empty());
-        for k in ["token", "username", "last_sync"] {
+        for k in ["token", "username", "last_sync", "token_rejected"] {
             assert_eq!(meta_get(&conn, k).unwrap(), None, "{k}");
         }
+        assert!(!token_rejected(&conn).unwrap(), "a new account starts unrejected");
         assert_eq!(meta_get(&conn, "ui_lang").unwrap().as_deref(), Some("zh"), "other settings stay");
         let kinds: Vec<String> = conn
             .prepare("SELECT kind FROM hit_stats")

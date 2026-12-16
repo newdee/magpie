@@ -72,7 +72,7 @@ On a PDF result, the action menu can copy or save Markdown in page order, with h
 
 Add a GitHub personal access token with no scopes required. magpie verifies it before saving, then syncs the name, description, topics and full README of each starred repository. Unstarred repositories are removed on sync. README requests use ETags and embeddings are recomputed for changed content only.
 
-Sort by relevance, starred date or star count with the sort controls or `Shift+Tab`. Results show the last push date. To replace your token or delete both the token and the local Stars index, use Change token or Disconnect in Settings.
+Sort by relevance, starred date or star count with the sort controls or `Shift+Tab`. Results show the last push date. To replace your token or delete both the token and the local Stars index, use Change token or Disconnect in Settings. If GitHub revokes or expires the token, the Stars tab and Settings ask you to replace it, and magpie stops syncing with the dead token at launch.
 
 ### Applications
 

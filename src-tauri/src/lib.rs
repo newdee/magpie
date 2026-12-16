@@ -1315,7 +1315,7 @@ pub fn run() {
                 }
             }
             // refresh quietly at launch: stars (if token configured) + local folders
-            spawn_sync(app.handle().clone());
+            spawn_launch_sync(app.handle().clone());
             spawn_local_index(app.handle().clone());
             spawn_bookmark_sync(app.handle().clone());
             // periodic full re-scan: the reconciliation behind the file

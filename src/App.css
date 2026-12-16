@@ -1068,6 +1068,12 @@ input.query:active {
   background: var(--row-hover);
 }
 
+/* something stopped working and needs the user (a rejected token) */
+.collapse-bar.warn,
+.collapse-bar.warn:hover {
+  color: var(--error);
+}
+
 .chevron {
   width: 14px;
   height: 14px;
@@ -1515,6 +1521,18 @@ input.query:active {
   border-radius: 50%;
   background: var(--accent);
   flex-shrink: 0;
+}
+
+/* a stored token GitHub turns down */
+.conn-badge.bad {
+  font-weight: 600;
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 35%, transparent);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+
+.conn-badge.bad .conn-dot {
+  background: var(--error);
 }
 
 .ver {

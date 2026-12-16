@@ -482,6 +482,8 @@ interface Status {
   last_sync: string | null;
   username: string | null;
   has_token: boolean;
+  /** GitHub answered 401 to the stored token (revoked or expired) */
+  token_rejected?: boolean;
   model: string;
   image_model: string;
   ocr_enabled: boolean;
@@ -1456,6 +1458,8 @@ export default function App() {
     setQueryHintLeft(fits ? left : null);
   }, [query, showWebHint]);
   const needsToken = source === "github-stars" && status !== null && !status.has_token;
+  // stored, but GitHub turns it down: ask for a new one instead of "connected"
+  const tokenRejected = !!status?.has_token && !!status.token_rejected;
   needsTokenRef.current = status !== null && !status.has_token;
 
   const refreshStatus = useCallback(async () => {
@@ -2089,6 +2093,15 @@ export default function App() {
         setStarsProgress(null);
         syncErrorRef.current = e.payload;
         setLastError(e.payload);
+        refreshStatus();
+      }),
+      // the status carries this one (token_rejected), worded for the user
+      listen("sync-token-rejected", () => {
+        setStarsProgress(null);
+        // an earlier sync's error text gives way to the status
+        const mine = syncErrorRef.current;
+        syncErrorRef.current = null;
+        if (mine != null) setLastError((cur) => (cur === mine ? null : cur));
         refreshStatus();
       }),
       listen<LocalProgress>("local-progress", (e) => setLocalProgress(e.payload)),
@@ -3579,7 +3592,7 @@ export default function App() {
       setTokenEditing(false);
       await refreshStatus();
     } catch (e) {
-      setTokenError(String(e));
+      setTokenError(t(String(e)));
     } finally {
       setTokenBusy(false);
     }
@@ -4219,6 +4232,15 @@ export default function App() {
       {needsToken && !showSettings && (
         <button className="collapse-bar" onClick={() => setShowSettings(true)}>
           <span>{t("Connect GitHub to sync your stars")}</span>
+          <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      )}
+
+      {source === "github-stars" && tokenRejected && !showSettings && (
+        <button className="collapse-bar warn" onClick={() => setShowSettings(true)}>
+          <span>{t("GitHub no longer accepts your token, so stars stopped syncing. Replace it")}</span>
           <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -5957,7 +5979,9 @@ export default function App() {
                         <span className="set-name">GitHub</span>
                         <span className="set-desc">
                           {status?.has_token
-                            ? tokenEditing
+                            ? tokenRejected
+                              ? t("GitHub no longer accepts this token: it was revoked or has expired. Paste a new one.")
+                              : tokenEditing
                               ? t("Paste a new token to replace the current one.")
                               : t("Connected. Your stars sync from this account.")
                             : t(
@@ -5965,7 +5989,11 @@ export default function App() {
                               )}
                         </span>
                       </div>
-                      {status?.has_token && status.username ? (
+                      {tokenRejected ? (
+                        <span className="conn-badge bad">
+                          <span className="conn-dot" aria-hidden="true" /> {t("token rejected")}
+                        </span>
+                      ) : status?.has_token && status.username ? (
                         <span className="conn-badge ok">
                           <span className="conn-dot" aria-hidden="true" /> {status.username}
                         </span>
@@ -5975,9 +6003,11 @@ export default function App() {
                     </div>
                     {status?.has_token && !tokenEditing && (
                       <div className="token-row">
-                        <button className="ghost-btn" onClick={() => setTokenEditing(true)}>
-                          {t("Change token")}
-                        </button>
+                        {!tokenRejected && (
+                          <button className="ghost-btn" onClick={() => setTokenEditing(true)}>
+                            {t("Change token")}
+                          </button>
+                        )}
                         <button
                           className="danger-btn"
                           onClick={disconnectGithub}
@@ -5992,7 +6022,7 @@ export default function App() {
                         {t("The token and the star index are removed from this computer. Nothing changes on GitHub.")}
                       </p>
                     )}
-                    {(!status?.has_token || tokenEditing) && (
+                    {(!status?.has_token || tokenEditing || tokenRejected) && (
                     <div className="token-row">
                       <input
                         className="token-input"

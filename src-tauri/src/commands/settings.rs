@@ -134,6 +134,7 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
     let last_sync = db::meta_get(&conn, "last_sync").map_err(err_str)?;
     let username = db::meta_get(&conn, "username").map_err(err_str)?;
     let has_token = db::meta_get(&conn, "token").map_err(err_str)?.is_some();
+    let token_rejected = has_token && db::token_rejected(&conn).map_err(err_str)?;
     let embedded = db::repo_chunk_hashes(&conn).map_err(err_str)?.len();
     let max_file_mb = db::meta_get(&conn, "max_file_mb")
         .map_err(err_str)?
@@ -225,6 +226,7 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
         "last_sync": last_sync,
         "username": username,
         "has_token": has_token,
+        "token_rejected": token_rejected,
         "model": state.model_status.lock().unwrap().clone(),
         "semantic": magpie_core::semantic::choice(&conn, &state.model_dir)
             .map(|c| c.as_str())

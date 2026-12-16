@@ -521,6 +521,13 @@ const ZH: Record<string, string> = {
   Disconnect: "断开连接",
   "Click again to disconnect": "再点一次断开",
   "Connected. Your stars sync from this account.": "已连接，星标从这个账号同步。",
+  "GitHub no longer accepts this token: it was revoked or has expired. Paste a new one.":
+    "GitHub 不再接受这个 token：它已被撤销或已过期。请粘贴一个新的。",
+  "token rejected": "token 已失效",
+  "GitHub no longer accepts your token, so stars stopped syncing. Replace it":
+    "GitHub 不再接受你的 token，星标已停止同步。点此更换",
+  "GitHub rejected the token (401): it was revoked or has expired":
+    "GitHub 拒绝了这个 token（401）：它已被撤销或已过期",
   "The token and the star index are removed from this computer. Nothing changes on GitHub.":
     "会删掉本机保存的 token 和星标索引，GitHub 上的东西不受影响。",
   "One rule per line: alias = app name. The alias matches like a second name (pinyin included).":
