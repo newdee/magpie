@@ -170,12 +170,7 @@ impl Siglip {
 
         let env = crate::onnx::environment()?;
         let session = |file: &Path| -> Result<Session> {
-            Ok(Session::builder(&env)?
-                .with_intra_threads(threads)
-                .map_err(|e| anyhow!("intra threads: {e}"))?
-                .with_execution_providers([crate::threads::cpu_provider()])
-                .map_err(|e| anyhow!("cpu provider: {e}"))?
-                .commit_from_file(file)?)
+            Ok(crate::threads::session_builder(&env, threads)?.commit_from_file(file)?)
         };
         let text = session(&paths.text)?;
         let vision = session(&paths.vision)?;

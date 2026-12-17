@@ -150,12 +150,7 @@ impl Ocr {
         }
         progress("loading".into());
         let session = |local: &str| -> Result<Session> {
-            Ok(Session::builder(&env)?
-                .with_intra_threads(threads)
-                .map_err(|e| anyhow::anyhow!("intra threads: {e}"))?
-                .with_execution_providers([crate::threads::cpu_provider()])
-                .map_err(|e| anyhow::anyhow!("cpu provider: {e}"))?
-                .commit_from_file(manual.join(local))?)
+            Ok(crate::threads::session_builder(&env, threads)?.commit_from_file(manual.join(local))?)
         };
         let det = session(spec.det.local)?;
         let rec = session(spec.rec.local)?;
