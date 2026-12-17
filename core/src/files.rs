@@ -46,6 +46,43 @@ fn limits_from(conn: &Connection) -> Limits {
         }
     }
 }
+/// The text a file is indexed with. Every file is indexed by name; content
+/// is extracted only for types we understand and only under the size cap.
+/// Anything else (binaries, video, oversized files) stays findable by name.
+fn content_of(path: &Path, len: u64, limits: Limits) -> Option<String> {
+    if is_image(path) {
+        None // pixels are indexed via SigLIP, not as text
+    } else if is_pdf(path) {
+        (len <= limits.doc_bytes)
+            .then(|| extract_pdf_text(path, limits.char_cap))
+            .flatten()
+    } else if is_office(path) {
+        (len <= limits.doc_bytes)
+            .then(|| extract_office_text(path, limits.char_cap))
+            .flatten()
+    } else if is_zip(path) {
+        // no size cap: only the entry list at the end of the file is read
+        zip_listing(path, limits.char_cap)
+    } else if is_text_ext(path) {
+        (len <= limits.file_bytes)
+            .then(|| read_text_full(path, limits))
+            .flatten()
+    } else {
+        None // unknown type: name-only
+    }
+}
+
+/// The text of a file that is not in the index (one in the Recycle Bin), read
+/// the way indexing would with the default size cap. The type comes from the
+/// path's extension: the Windows bin stores a file as `$RAB12CD.txt`, keeping
+/// it, and the other platforms keep the whole name.
+pub fn text_of_unindexed(path: &Path) -> Option<String> {
+    let len = std::fs::metadata(path).ok()?.len();
+    let bytes = DEFAULT_MAX_FILE_MB * 1024 * 1024;
+    let limits = Limits { file_bytes: bytes, doc_bytes: bytes.max(MAX_PDF_SIZE), char_cap: CONTENT_CHAR_CAP };
+    content_of(path, len, limits)
+}
+
 /// Binary sniff window (a NUL in the first 8KB marks a file as binary).
 const SNIFF_BYTES: usize = 8 * 1024;
 const EMBED_BATCH: usize = 16;
@@ -166,10 +203,22 @@ pub fn move_to_trash(path: &str) -> Result<()> {
         use trash::macos::{DeleteMethod, TrashContextExtMacos};
         // the crate's default asks Finder to do it, which makes macOS ask the
         // user for permission to control Finder the first time; the system
-        // call needs no permission (Finder's "Put Back" is what it gives up)
+        // call needs no permission. Finder still records where the item came
+        // from, but only when it next saves the Trash's .DS_Store (seen on
+        // macOS 27), so magpie notes that on the item itself for the bin
+        // scope at once (recycle::STAMP). A note that cannot be written (a
+        // read-only file or disk) only costs that.
+        if let Err(e) = crate::recycle::stamp_origin(Path::new(path)) {
+            log::warn!("no put-back note on the item: {e}");
+        }
         let mut ctx = trash::TrashContext::new();
         ctx.set_delete_method(DeleteMethod::NsFileManager);
-        ctx.delete(path)
+        let r = ctx.delete(path);
+        if r.is_err() {
+            // it stays where it is: no note about a deletion that did not happen
+            crate::recycle::drop_stamp(Path::new(path));
+        }
+        r
     };
     #[cfg(not(target_os = "macos"))]
     let result = trash::delete(path);
@@ -339,30 +388,7 @@ impl<'a> Scan<'a> {
                 return Ok(()); // unchanged
             }
         }
-        let limits = self.limits;
-        // every file is indexed by name; content is extracted only for
-        // types we understand and only under the size cap. Anything else
-        // (binaries, video, oversized files) stays findable by filename.
-        let content = if is_image(path) {
-            None // pixels are indexed via SigLIP, not as text
-        } else if is_pdf(path) {
-            (meta.len() <= limits.doc_bytes)
-                .then(|| extract_pdf_text(path, limits.char_cap))
-                .flatten()
-        } else if is_office(path) {
-            (meta.len() <= limits.doc_bytes)
-                .then(|| extract_office_text(path, limits.char_cap))
-                .flatten()
-        } else if is_zip(path) {
-            // no size cap: only the entry list at the end of the file is read
-            zip_listing(path, limits.char_cap)
-        } else if is_text_ext(path) {
-            (meta.len() <= limits.file_bytes)
-                .then(|| read_text_full(path, limits))
-                .flatten()
-        } else {
-            None // unknown type: name-only
-        };
+        let content = content_of(path, meta.len(), self.limits);
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())

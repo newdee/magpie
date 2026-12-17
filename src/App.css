@@ -2005,6 +2005,25 @@ input.query:active {
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
 }
+/* a bin row is not a file on disk: its badge says so in the theme's
+   deleted-things colour */
+.app-badge.bin-badge {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  border-color: color-mix(in srgb, var(--error) 35%, transparent);
+}
+/* "N more in the bin", the last row of the "all" scope */
+.bin-hint .row-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+}
+.bin-hint .tab-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
 
 /* show / hide on a clip whose password or key is starred */
 .reveal-btn {

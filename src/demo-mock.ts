@@ -988,6 +988,34 @@ mockIPC((cmd, args) => {
     case "open_in_editor":
     case "trash_path":
       return "";
+    // the bin scope: a few deleted things, matched by name or origin
+    case "search_bin":
+    case "bin_count": {
+      const now = Math.floor(Date.now() / 1000);
+      const bin = [
+        { id: "b1", name: "报价单-2026Q4.xlsx", original_dir: "C:\\Users\\demo\\Documents\\工作", deleted: now - 3600, size: 48213, is_dir: false, ext: "xlsx" },
+        { id: "b2", name: "vector-search-notes.md", original_dir: "C:\\Users\\demo\\Notes", deleted: now - 86400 * 2, size: 2210, is_dir: false, ext: "md" },
+        { id: "b3", name: "旅行照片", original_dir: "D:\\Photos\\2025", deleted: now - 86400 * 9, size: null, is_dir: true, ext: null },
+        { id: "b4", name: "report-draft.docx", original_dir: null, deleted: now - 86400 * 30, size: 91822, is_dir: false, ext: "docx" },
+      ];
+      const ql = q.trim().toLowerCase();
+      const hit = bin.filter((b) => !ql || `${b.original_dir ?? ""} ${b.name}`.toLowerCase().includes(ql));
+      // macOS without Full Disk Access, for the card (set by the UI checks)
+      if (localStorage.getItem("demo.binNoAccess") === "1") {
+        return cmd === "bin_count" ? 0 : { no_access: true, hits: [] };
+      }
+      if (cmd === "bin_count") return ql ? hit.length : 0;
+      return { no_access: false, hits: hit.map((b) => ({ ...b, kind: "bin" })) };
+    }
+    case "restore_bin":
+      return { dry_run: "dry run: restore" };
+    case "purge_bin":
+      return "dry run: purge";
+    case "preview_bin":
+      return { kind: "text", text: "（演示）回收站里的文件内容", clipped_head: false, clipped_tail: false };
+    case "open_bin":
+    case "open_full_disk_access_settings":
+      return null;
     case "web_sources":
       return [
         { browser: "chrome", bookmarks: 86, history: 1204 },

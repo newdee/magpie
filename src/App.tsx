@@ -319,7 +319,45 @@ type Hit =
   | WorkspaceHit
   | ScriptHit
   | FolderHit
-  | NoteHit;
+  | NoteHit
+  | BinHit
+  | BinHintHit;
+
+/// Something in the Recycle Bin (recycle.rs): found by name or by the folder
+/// it was deleted from. Enter puts it back.
+interface BinHit {
+  kind: "bin";
+  id: string;
+  name: string;
+  /// null: not known where it came from (macOS: Finder has not recorded it yet,
+  /// or the disk keeps no change time to check its record by)
+  original_dir: string | null;
+  /// unix seconds, 0 when unknown
+  deleted: number;
+  size: number | null;
+  is_dir: boolean;
+  ext: string | null;
+}
+
+/// What restore_bin answers: where the item went, or the dry run's line.
+type RestoredBin =
+  | { dry_run: string }
+  | { path: string; dir: string; name: string; renamed: boolean; left_in_bin: boolean };
+
+/// Where a bin item was before it was deleted, or null when not known.
+function binOriginalPath(h: BinHit): string | null {
+  if (h.original_dir == null) return null;
+  // a `\` can be part of a folder's name outside Windows
+  const sep = IS_WIN ? "\\" : "/";
+  return `${h.original_dir.replace(/[\\/]$/, "")}${sep}${h.name}`;
+}
+
+/// The last row of the "all" scope: how many more match in the bin; Enter
+/// switches to the bin scope.
+interface BinHintHit {
+  kind: "bin-hint";
+  count: number;
+}
 
 /// A folder: one the user pinned (pins.rs), at the top of the local tab's
 /// empty box, or one the folders scope found by name (dir_search.rs, #24).
@@ -395,6 +433,8 @@ function hitKey(r: Hit): string {
       return `folder-${r.path}`;
     case "note":
       return `note-${r.line}-${r.text}`;
+    case "bin-hint":
+      return "bin-hint";
     default:
       return `${r.kind}-${r.id}`;
   }
@@ -861,13 +901,16 @@ const SORTS: { id: RepoSort; label: string }[] = [
   { id: "stars", label: "stars" },
 ];
 
-type LocalScope = "all" | "text" | "images" | "videos" | "folders";
+type LocalScope = "all" | "text" | "images" | "videos" | "folders" | "bin";
+/// What the system calls its bin: Windows "Recycle Bin", elsewhere "Trash".
+const BIN_LABEL = IS_WIN ? "Recycle Bin" : "Trash";
 const SCOPES: { id: LocalScope; label: string }[] = [
   { id: "all", label: "all" },
   { id: "text", label: "text" },
   { id: "images", label: "images" },
   { id: "videos", label: "videos" },
   { id: "folders", label: "folders" },
+  { id: "bin", label: BIN_LABEL },
 ];
 
 type WebScope = "all" | "bookmarks" | "history";
@@ -1531,7 +1574,13 @@ export default function App() {
   const webScopeRef = useRef(webScope);
   webScopeRef.current = webScope;
 
+  // entering the bin scope reads the bin again; searches within it use a
+  // listing up to 10 s old (recycle.rs)
+  const binFreshRef = useRef(true);
+  // macOS without Full Disk Access: the bin scope shows how to grant it
+  const [binNoAccess, setBinNoAccess] = useState(false);
   const setScope = useCallback((s: LocalScope) => {
+    if (s === "bin") binFreshRef.current = true;
     setLocalScope(s);
     localStorage.setItem("magpie.scope", s);
     inputRef.current?.focus();
@@ -1628,6 +1677,25 @@ export default function App() {
     if (q.trim() === "" && todayLineEnabled()) {
       void invoke<TodayLine>("today_line").then(setTodayLine).catch(() => setTodayLine(null));
     }
+    // the bin scope: what was deleted, matched by name and original folder;
+    // with nothing typed, the most recently deleted
+    if (srcId === "local" && localScopeRef.current === "bin" && !imageQueryRef.current) {
+      const fresh = binFreshRef.current;
+      binFreshRef.current = false;
+      try {
+        const r = await invoke<{ no_access: boolean; hits: Omit<BinHit, "kind">[] }>("search_bin", { query: q, fresh });
+        if (seq === searchSeqRef.current && sourceRef.current === srcIdx) {
+          setBinNoAccess(r.no_access);
+          show(r.hits.map((h) => ({ ...h, kind: "bin" as const })));
+        }
+      } catch (e) {
+        // no rows of another scope left under this one, where Enter would
+        // open a file instead of putting one back
+        if (seq === searchSeqRef.current && sourceRef.current === srcIdx) show([]);
+        setLastError(String(e));
+      }
+      return;
+    }
     if (q.trim() === "" && srcId !== "clips") {
       const mainTab = srcId === "local" || srcId === "github-stars" || srcId === "web";
       // opt-in: the empty box lists what you opened most recently from this
@@ -1688,6 +1756,7 @@ export default function App() {
         let scs: Hit[] | null = null;
         let nts: Hit[] | null = null;
         let files: Hit[] | null = null;
+        let binMore: number | null = null;
         let painted = false;
         let shown: Hit[] | null = null; // the list this search last handed to React
         const paint = () => {
@@ -1698,9 +1767,13 @@ export default function App() {
           const top = [...(wss ?? []), ...(nts ?? []), ...(scs ?? []), ...(cmds ?? []), ...(apps ?? [])].sort(
             (a, b) => (b as { score: number }).score - (a as { score: number }).score,
           );
-          const list = [...top, ...(files ?? [])];
+          // last, how many more match in the bin: a row of its own, never
+          // mixed into the results, and only once the results are in
+          const more = binMore ?? 0;
+          const hint: Hit[] = files !== null && more > 0 ? [{ kind: "bin-hint", count: more }] : [];
+          const list = [...top, ...(files ?? []), ...hint];
           const allIn =
-            apps !== null && cmds !== null && wss !== null && nts !== null && scs !== null && files !== null;
+            apps !== null && cmds !== null && wss !== null && nts !== null && scs !== null && files !== null && binMore !== null;
           // nothing to show yet: keep the previous list rather than blank it
           if (list.length === 0 && !allIn) return;
           // a refresh keeps the list on screen until all of it is in, so the
@@ -1772,6 +1845,12 @@ export default function App() {
             .catch(() => [] as Hit[])
             .then((f) => {
               files = f;
+              paint();
+            }),
+          (localScopeRef.current === "all" ? invoke<number>("bin_count", { query: q }) : Promise.resolve(0))
+            .catch(() => 0)
+            .then((n) => {
+              binMore = n;
               paint();
             }),
         ]);
@@ -2332,6 +2411,7 @@ export default function App() {
       hit.kind === "file" ||
       hit.kind === "video" ||
       hit.kind === "repo" ||
+      (hit.kind === "bin" && !hit.is_dir) ||
       (hit.kind === "clip" && hit.clip_kind === "image");
     if (!needsFetch) {
       return;
@@ -2343,15 +2423,19 @@ export default function App() {
     const delay =
       justOpened || hit.kind === "repo"
         ? 0
-        : hit.kind === "file" || hit.kind === "video"
+        : hit.kind === "file" || hit.kind === "video" || hit.kind === "bin"
           ? LOCAL_PREVIEW_DELAY_MS
           : 100;
     const t = setTimeout(() => {
-      invoke<Record<string, unknown>>("get_preview", {
-        kind: hit.kind,
-        id: hit.id,
-        query: queryRef.current,
-      })
+      // a bin item is read where it lies in the bin; nothing of it is indexed
+      (hit.kind === "bin"
+        ? invoke<Record<string, unknown>>("preview_bin", { id: hit.id, query: queryRef.current })
+        : invoke<Record<string, unknown>>("get_preview", {
+            kind: hit.kind,
+            id: hit.id,
+            query: queryRef.current,
+          })
+      )
         .then((p) => {
           if (!stale) setPreview(key, p);
         })
@@ -2666,8 +2750,46 @@ export default function App() {
     [finishAction],
   );
 
+  /// Put a bin item back where it was, or into `toDir`; the row leaves the
+  /// list. A taken name comes back numbered, and the notice says so.
+  const restoreBin = useCallback(async (hit: BinHit, toDir: string | null) => {
+    try {
+      const r = await invoke<RestoredBin>("restore_bin", { id: hit.id, toDir });
+      if ("dry_run" in r) {
+        setNotice(r.dry_run);
+        return;
+      }
+      setResults((rs) => rs.filter((x) => hitKey(x) !== hitKey(hit)));
+      // say where it went, as the backend put it (a name can hold a "\")
+      const back = r.renamed
+        ? tf("Put {name} back in {dir} as {now}: the name was taken", { name: hit.name, dir: r.dir, now: r.name })
+        : tf("Put {name} back in {dir}", { name: r.name, dir: r.dir });
+      setNotice(r.left_in_bin ? tf("{done}. A copy stayed in the {bin}: delete it there.", { done: back, bin: t(BIN_LABEL) }) : back);
+    } catch (e) {
+      setLastError(String(e));
+    }
+  }, []);
+
+  /// "Put back to…": a folder the user picks.
+  const restoreBinTo = useCallback(
+    async (hit: BinHit) => {
+      const dir = await holdOpen(() => openDialog({ directory: true, multiple: false }));
+      if (typeof dir === "string") await restoreBin(hit, dir);
+    },
+    [restoreBin],
+  );
+
   const openHit = useCallback(async (hit: Hit | undefined) => {
     if (!hit) return;
+    if (hit.kind === "bin-hint") {
+      setScope("bin");
+      return;
+    }
+    if (hit.kind === "bin") {
+      // nothing recorded where it came from: ask where it should go
+      await (hit.original_dir == null ? restoreBinTo(hit) : restoreBin(hit, null));
+      return;
+    }
     if (hit.kind === "script") {
       await runScriptHit(hit);
       return;
@@ -2758,7 +2880,7 @@ export default function App() {
         setLastError(msg);
       }
     }
-  }, [finishAction, refreshResults, runRisky, runScriptHit]);
+  }, [finishAction, refreshResults, restoreBin, restoreBinTo, runRisky, runScriptHit, setScope]);
 
   /// What the action menu (Ctrl/Cmd+K) offers for a row. The first entry is
   /// what Enter does on the row itself.
@@ -2824,6 +2946,47 @@ export default function App() {
         },
       });
       switch (hit.kind) {
+        case "bin-hint":
+          return [{ key: "bin", label: tf("Search the {bin}", { bin: t(BIN_LABEL) }), run: () => openHit(hit) }];
+        case "bin": {
+          const was = binOriginalPath(hit);
+          return [
+            ...(was
+              ? [{ key: "restore", label: t("Put back"), run: () => restoreBin(hit, null) }]
+              : []),
+            { key: "restore-to", label: t("Put back to…"), run: () => restoreBinTo(hit) },
+            {
+              key: "show-bin",
+              label: tf("Show in the {bin}", { bin: t(BIN_LABEL) }),
+              run: () => act(invoke("open_bin").then(finishAction)),
+            },
+            ...(was ? [{ key: "copy-path", label: t("Copy original path"), run: () => copy(was).then(finishAction) }] : []),
+            {
+              key: "purge",
+              label: t("Delete permanently"),
+              risky: true,
+              run: async () => {
+                const k = hitKey(hit);
+                if (armedRef.current !== k) {
+                  setArmed(k);
+                  return;
+                }
+                setArmed(null);
+                try {
+                  const said = await invoke<string>("purge_bin", { id: hit.id, confirmed: true });
+                  if (said.startsWith("dry run")) {
+                    setNotice(said);
+                    return;
+                  }
+                  setResults((rs) => rs.filter((x) => hitKey(x) !== k));
+                  setNotice(tf("Deleted {name} permanently", { name: hit.name }));
+                } catch (e) {
+                  setLastError(String(e));
+                }
+              },
+            },
+          ];
+        }
         case "file":
           return [
             { key: "reveal", label: t("Show in folder"), run: () => openHit(hit) },
@@ -3533,7 +3696,9 @@ export default function App() {
                       : null
                     : r.kind === "app"
                       ? r.target
-                      : null;
+                      : r.kind === "bin"
+                        ? binOriginalPath(r) // where it goes back to
+                        : null;
           if (text != null) {
             e.preventDefault();
             void invoke("copy_clip", { text });
@@ -3965,7 +4130,20 @@ export default function App() {
   // a long notice or a narrow window used to push the status out of view
   const footerHints: { key: string; drop: number; node: ReactNode }[] = [
     { key: "actions", drop: 0, node: <><Keys keys={[MOD, "K"]} /> {t("actions")}</> },
-    { key: "open", drop: 7, node: <><kbd>⏎</kbd> {source === "clips" ? t("copy") : t("open")}</> },
+    {
+      key: "open",
+      drop: 7,
+      node: (
+        <>
+          <kbd>⏎</kbd>{" "}
+          {source === "clips"
+            ? t("copy")
+            : source === "local" && localScope === "bin"
+              ? t("put back") // the bin scope: Enter restores, nothing opens
+              : t("open")}
+        </>
+      ),
+    },
     { key: "source", drop: 4, node: <><kbd>tab</kbd> {t("source")}</> },
     ...(source === "clips"
       ? [
@@ -4170,6 +4348,8 @@ export default function App() {
                 ? status && status.repo_count > 0
                   ? tf("Search {n} starred repos", { n: status.repo_count })
                   : t("Search your stars")
+                : localScope === "bin"
+                  ? t(IS_WIN ? "Search the Recycle Bin by name or original folder" : "Search the Trash by name or original folder")
                 : localScope === "folders"
                   ? t("Search the indexed folders by name")
                   : localScope === "videos"
@@ -6863,6 +7043,34 @@ export default function App() {
                       )}
                     </div>
                   </>
+                ) : r.kind === "bin" ? (
+                  <>
+                    <div className="row-main">
+                      <span className="row-title">{r.name}</span>
+                      <span className="row-sub">{r.original_dir ?? t("Original location unknown")}</span>
+                    </div>
+                    <div className="row-meta">
+                      {/* every bin row says where it is: these are not files on disk */}
+                      <span className="app-badge bin-badge">{t(BIN_LABEL)}</span>
+                      {r.deleted > 0 && relTimeUnix(r.deleted) && (
+                        <span
+                          className="mono"
+                          title={tf("deleted {d}", { d: new Date(r.deleted * 1000).toISOString().slice(0, 10) })}
+                        >
+                          {relTimeUnix(r.deleted)}
+                        </span>
+                      )}
+                      {r.is_dir ? <span>{t("folder")}</span> : r.ext && <span>{r.ext}</span>}
+                      {r.size != null && <span className="mono">{formatSize(r.size)}</span>}
+                    </div>
+                  </>
+                ) : r.kind === "bin-hint" ? (
+                  <div className="row-main bin-hint">
+                    <span className="row-title">
+                      <TabIcon id="bin" />
+                      {tf(IS_WIN ? "{n} more in the Recycle Bin" : "{n} more in the Trash", { n: r.count })}
+                    </span>
+                  </div>
                 ) : r.kind === "repo" ? (
                   <>
                     <div className="row-main">
@@ -6974,6 +7182,22 @@ export default function App() {
         </div>
       )}
 
+      {/* macOS: the Trash is readable only with Full Disk Access; nothing
+          else in magpie needs it, so it is asked for here and only here */}
+      {binNoAccess && source === "local" && localScope === "bin" && !showSettings && (
+        <div className="access-row">
+          <span className="access-text">
+            {t("Reading the Trash needs Full Disk Access: allow magpie in System Settings → Privacy & Security → Full Disk Access, and reopen magpie if asked")}
+          </span>
+          <button
+            className="ghost-btn"
+            tabIndex={-1}
+            onClick={() => invoke("open_full_disk_access_settings").catch((e) => setLastError(String(e)))}
+          >
+            {t("Open System Settings")}
+          </button>
+        </div>
+      )}
       {needsAccess && !showSettings && (
         <div className="access-row">
           <span className="access-text">
@@ -7586,15 +7810,15 @@ export function PreviewPane({
             </pre>
           )}
         </>
-      ) : hit.kind === "file" && data?.kind === "image" && typeof data.image === "string" ? (
+      ) : (hit.kind === "file" || hit.kind === "bin") && data?.kind === "image" && typeof data.image === "string" ? (
         <img className="pv-image" src={`data:image/jpeg;base64,${data.image}`} alt="" />
-      ) : hit.kind === "file" && data?.kind === "text" && typeof data.text === "string" ? (
+      ) : (hit.kind === "file" || hit.kind === "bin") && data?.kind === "text" && typeof data.text === "string" ? (
         <pre className="pv-text">
           {data.clipped_head ? "… " : ""}
           {highlightQuery(data.text, query)}
           {data.clipped_tail ? " …" : ""}
         </pre>
-      ) : hit.kind === "file" && data?.kind === "archive" && typeof data.text === "string" ? (
+      ) : (hit.kind === "file" || hit.kind === "bin") && data?.kind === "archive" && typeof data.text === "string" ? (
         // a zip: what it holds, the name that matched in view
         <>
           <p className="pv-meta">
@@ -7640,6 +7864,17 @@ export function PreviewPane({
         (hit.kind === "file" || hit.kind === "video") && hit.thumb ? (
           <img className="pv-image pv-placeholder" src={`data:image/jpeg;base64,${hit.thumb}`} alt="" />
         ) : null
+      ) : hit.kind === "bin" ? (
+        // a folder, a binary, an empty file: where it was and when it went
+        <>
+          <p className="pv-title">{hit.name}</p>
+          <p className="pv-meta mono-wrap">{hit.original_dir ?? t("Original location unknown")}</p>
+          <p className="pv-meta">
+            {[t(BIN_LABEL), hit.size != null ? formatSize(hit.size) : null, hit.deleted > 0 ? relTimeUnix(hit.deleted) : null]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </>
       ) : hit.kind === "file" || hit.kind === "video" ? (
         // nothing to render inline (a binary, an empty file, a video with
         // no ffmpeg at hand): the facts about the file instead of a blank

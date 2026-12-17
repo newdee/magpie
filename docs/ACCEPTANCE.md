@@ -1,3 +1,86 @@
+# 验收记录 2026-12-17（回收站搜索）
+
+## 原因
+
+用户定的需求（设计见本地 demo `magpie-promo/demos/trash-search.html`）：本地文件加「回收站」范围（macOS 叫废纸篓），
+按名字和原位置搜已删除的文件；「全部」末尾提示回收站里还有几个匹配；每条结果有回收站角标；Enter 放回原处，
+同名时改名为「名字 (2)」并提示，文件夹不在了就重建；菜单：放回原处、放回到…、在回收站中显示、复制原路径、永久删除
+（按两次 Enter）；预览直接读回收站里的文件；不建索引；macOS 没有完全磁盘访问权限时显示提示卡，原位置未知时 Enter
+改为「放回到…」。用户另定：外接磁盘的废纸篓也读；macOS 的 `.DS_Store` 解析保留自己的实现（没有成熟的库：
+`trash` crate 不支持 macOS 列出和还原，issue #8；`ds_store`、`trash-core` 都没能确认可用）。
+
+## 改动
+
+- `core/src/recycle.rs`（新）：列出、搜索、还原、永久删除。Windows 和 Linux 用 `trash` crate；Windows 从 `$I` 记录读真名
+  （crate 给的是显示名，系统隐藏扩展名时会丢扩展名）。macOS 读 `~/.Trash` 和各磁盘的 `.Trashes/<uid>`，原位置来自
+  Finder 写的 `.DS_Store`（`ptbL`/`ptbN`）。列表缓存 10 秒，进回收站范围时重读，magpie 删除/还原/永久删除后清掉。
+  macOS 和 Linux 的还原走共用的 `move_back`/`move_item`：跨磁盘时复制再删原件。
+- `core/src/files.rs`：取文本的部分抽成 `content_of`，加 `text_of_unindexed` 给预览用。
+- `src-tauri/src/commands/bin.rs`（新）：`search_bin`、`bin_count`、`restore_bin`、`purge_bin`、`preview_bin`、`open_bin`、
+  `open_full_disk_access_settings`。`trash_path` 删除后清列表缓存。
+- 前端：`BinHit`、`BinHintHit`，范围按钮和图标（Lucide `trash-2`），结果行、角标、提示行、菜单、Ctrl+C 复制原路径、
+  预览、底栏 Enter 显示「放回」、macOS 权限提示卡；中文翻译；demo mock；README 中英文。
+
+## 定性（实现中发现的问题）
+
+1. **Windows 文件名丢扩展名（共性，结构）**：crate 把显示名当数据用，还原会永久丢掉扩展名。改为读 `$I` 记录。
+2. **跨磁盘还原失败（共性，结构）**：macOS 和 Linux 都用 `rename`，跨磁盘不能用。收敛到一个 `move_item`。
+3. **macOS 原位置可能指错文件夹（结构）**：`.DS_Store` 的记录只按回收站里的文件名记；Finder 移动后过 10 秒以上才写，
+   magpie 还原后旧记录还留着。同名新文件会读到旧记录，Enter 会放到错误的文件夹（Mac 实测复现）。
+   改为：记录的写入时间早于文件进回收站的时间（ctime）时不用它，按原位置未知处理（最坏是多问一次文件夹）。
+4. **src-tauri 用了没有依赖的 `dirs`（个性，边界）**：只在 macOS 编译的分支，Windows 上看不出。改用 Tauri 的 `home_dir`。
+
+## 验收
+
+| 轮 | 视角 | 做了什么 / 数字 | 结果 |
+|---|---|---|---|
+| R1 | 静态一致 | 翻译覆盖：新代码 23 个界面文字都有中文，新加 20 条中文都有人用。读 diff：`BinItem` 的 `Serialize`、`search_bin` 的 `limit` 参数、返回值的 `total`、每条的 `score` 都没人读；`recycle.rs` 说明仍写「只读 `~/.Trash`」 | 作废，删掉 4 处，改说明 |
+| R2 | 机制存活 | 新增命令级测试（`bin::tests`，默认跳过，`--ignored` 运行，只动自己的文件）：删除后缓存未清时看不到、清后看到；提示计数随查询变（1 / 0）；预览读到文字；未确认的永久删除被拒；还原回原路径。暴露：Windows/Linux 上「主目录」和「全部磁盘」各占一个缓存槽，列两次（各 139 ms），提示数和范围结果可能不一致 | 作废，非 macOS 共用一个槽 |
+| R3 | 不变量 | 不在列表里的 id：还原、永久删除报错，预览返回 none；永久删除前端两次 Enter、后端查 `confirmed`；Ctrl+E、Ctrl+Shift+C 只对文件。发现：Ctrl+C 在回收站行上什么都不复制，与「复制这一行的身份」约定不一致 | 作废，抽出 `binOriginalPath`，菜单和 Ctrl+C 共用；demo 检查：复制 1 条、原位置未知的行不复制 |
+| R4 | 代码正确性（错误路径、并发） | 发现：①列表读取途中被清缓存时，读完会把旧列表写回，刚删的文件最多 10 秒搜不到；②跨磁盘复制失败后的清理，可能删掉另一个程序同时建的同名文件夹，`fs::copy` 也会覆盖同名文件 | 作废。①加代号计数，读取期间被清过就不写回；②先「只能新建」地占名，只清自己建的。新测试 2 个；Windows 10/10，WSL 11/11 和探针 13/13（含跨磁盘） |
+| R5 | 边界与退化输入 | 合成数据搜索：1 万条最慢 53 ms，10 万条最慢 493 ms，只有空格的查询 0 条 0 ms。真实回收站（release）：31 项 20 ms，放入 300 个自己的文件后 331 项 187–250 ms（约每项 0.6 ms），永久删除 300 项共 32 s（每项要先列出一次），之后回到 31 项。发现：缓存过期后「全部」里每敲一键就启动一次完整列出，大回收站时会同时跑多个（5000 项推算约 3 s 一次，推断） | 作废。同一时间只列一次，等待者用刚列出的结果。新测试：8 个调用者同时请求只列 1 次；去掉锁时同一测试报 8 次（反证）；连跑 5 次 11/11 |
+| R6 | 原行为不变 + 可复现 | 「全部」里回收站读不到（计数 0）和读得到对比，7 个查询的结果前缀 7/7 一致，只在回收站有匹配的 3 个查询末尾多 1 行提示（如 vector：4 行文件 + 1 行提示）；「文本」范围 7/7 没有提示行。为让对比有文件结果，demo 回收站的一项改名为 vector-search-notes.md（只改 demo 数据）。三个界面检查各跑两次，输出逐字一致。tsc 0、vite build 0、clippy 0 条；cargo test 全量 383 通过 0 失败；命令级测试 1/1 | 干净（1/3） |
+| R7 | 其他平台的机制存活 | R2–R5 改过的代码到 Mac 和 Linux 上跑。Mac（macOS 27.0.1）：clippy 0 条，recycle 测试 12/12（含仅 Unix 的复制测试），新磁盘映像上探针 13/13；正向检查：Finder 删除后推出映像逼它写记录，读出原位置 `/Volumes/magpie-bin-t2/flushdir`，正确。WSL：clippy 0 条，12/12，探针 13/13（含跨磁盘）。Mac 现场清理：挂载 0，4 个临时路径都已删除，pane 已关 | 干净（2/3） |
+| R8 | 独立审查（另一个 agent 只读代码，不给结论） | 报 5 条风险、2 条小问题、1 个疑问，逐条核实：①Unix 先查后 rename 有窗口会覆盖（属实）；②拔掉外接盘后还原会在启动盘建 /Volumes/...（不成立：Mac 上 /Volumes 属 root，建不了，只报错；Linux /media/<用户> 同理，推断）；③跨盘复制完删原件失败会报失败并留副本（属实）；④过期记录在 Finder 因别的文件重写 .DS_Store 后能通过时间检查，magpie 自己删除用 NsFileManager 不写记录（属实，Finder 重写时保留旧记录是推断）；⑤慢磁盘卡住「全部」的提示计数（属实，两种范围共用一把锁）；⑥search_bin 出错时旧行留在回收站标签下（属实）；⑦原路径分隔符按字符串猜（属实）；⑧预览跟随符号链接（属实）；Linux 的 trash:/// 无法在 WSL 验证 | 作废，前 2 轮干净计数一并作废。①文件用硬链接移动（占用时系统拒绝），不支持链接的盘才 rename，占用类错误换下一个名字；③复制完整后删原件失败只记警告；⑤每种范围一把锁；⑥出错清空列表；⑦按平台；⑧符号链接不预览。新测试 1 个；Windows 11/11，WSL 13/13。④用户选「给文件打标记 + 提示去向」，见下一行 |
+| R8 补 | ④的处理（用户选「给文件打标记 + 提示去向」） | magpie 在 macOS 上删除前把原文件夹和名字写进文件自己的扩展属性 com.dfine.magpie.putback（带写入时间，删除后 60 s 内进废纸篓才认），列出时先用它；放回后删掉它。放回后的提示写出放到的文件夹（"已把 {name} 放回 {dir}"），路径切分 6/6。Mac 数据：探针新检查「magpie 删除后立即知道原位置」true，Windows/WSL 同项 true；重放 ④：Finder 删 d1/x 并推出映像写下记录，手工移回到 d2，再由 magpie 删除，再让 Finder 因别的文件重写 .DS_Store（mtime ≥ 文件 ctime 已确认），列出得 d2。对照：去掉标记后再让 Finder 重写一次，列出仍是 d2。所以 ④ 的前提不成立：NSFileManager 删除后 Finder 也会补记原位置，只是要等它下次保存 .DS_Store；在那之前旧记录被时间检查拒掉，显示「原位置未知」。标记的实际作用是：magpie 删除的文件立即有原位置。files.rs 里「放弃 Put Back」的注释已改正。新测试 1 个（标记读写和时间窗）。Windows 12/12、WSL 14/14、Mac 14/14，Mac clippy 0。测试脚本问题（不计代码问题）：Mac 上 stat 是 GNU 版，改用 /usr/bin/stat；去掉标记的 xattr -d 本身会刷新 ctime，所以对照要再让 Finder 重写一次 | 修复轮，不计数 |
+| R9 | 静态一致性（文档、注释、命令接线） | 7 个命令注册、前端调用、demo 模拟各 1/1/≥1；旧提示文字 0 处残留；cargo doc 下 recycle 的链接都能解析。发现：①模块说明和 original_dir 说明没提 magpie 的标记，「不是 Finder 移进去的就没有原位置」已不对；②move_item 说明只说文件夹用 rename，符号链接也走 rename；③删除失败时标记留在文件上（无害，但 cp 会带走） | 作废。改正两处说明；新增共用的 drop_stamp，放回后和删除失败时都调用它。新测试 1 个（仅 macOS：真实写入、读回、删掉标记）。Windows clippy 0、全量通过（core 299）、命令测试 1/1；WSL 14/14；Mac clippy 0、15/15、探针全部 true。Mac 现场：挂载 0，3 个临时路径都已删除，pane 已关 |
+| R10 | 独立审查（新 agent，只看 R8 后改的代码，不给结论） | 报 10 条，逐条核实：F1 FAT/exFAT 没有 change time（Mac 实测：两种盘上 ctime = mtime = 写入时间，移进废纸篓不变；每个文件旁有 ._name）→ 时间检查失效、旧记录可能被用、._ 文件会多出一行（属实）；F2 跨盘放回丢修改时间和扩展属性（属实）；F3 只读子文件夹删不掉，回收站留半份且报成功（属实，WSL 非 root 反证：不修时测试 FAILED）；F4 符号链接和不支持硬链接的盘仍走先查后 rename，Windows 的 crate 也是先查后 shell 移动（属实，窗口为毫秒级）；F5 提示在名字含 \ 时切错，且「改名」判断可能错（属实）；F6 标记时间相减可溢出（属实）；F7 说明里「标记随文件消失」不对（属实）；F8 move_back、copy_across、list_one 选标记没有测试（属实）；F9 失败后留下新建的空文件夹（属实）；F10 trash crate 遇到没有 = 的 .trashinfo 行会 panic（属实，crate 源码 freedesktop.rs:151）。（更正：当时以为 zh 缺「Trash」的翻译，实际已有，只是键没加引号、搜索漏了；重复的一行已删掉） | 作废。F4 根治：先用系统的不替换 rename（macOS renamex_np RENAME_EXCL，Linux renameat2 RENAME_NOREPLACE 系统调用），盘不支持才退回旧路径；F1 跳过有本体的 ._ 文件，没有 change time 的盘上原位置和删除时间都按未知（宁缺勿错）；F2 保留时间、权限、扩展属性；F3 删除时给自己的只读文件夹补写权限，Linux 永久删除也走它，留下副本时提示说明；F5 后端返回文件夹、名字、是否改名，前端不再切路径；F6 saturating_sub；F7 改说明；F9 失败时删掉本次新建的空文件夹；F10 catch_unwind 转成错误（补丁，根治在 crate）。新测试 3 个，改 2 个。Windows clippy 0、全量通过（core 299）、命令测试 1/1、界面检查两次逐字一致、i18n 24/24；WSL 16/16；Mac clippy 0、18/18，探针 APFS 全 true，FAT/exFAT 全 true（「立即知道原位置」为 false，按设计）。测试环境问题（不计代码问题）：Mac pane 里残留假 HOME 导致 rustup 找不到工具链；keepane push 移动了临时 worktree 检出的分支，用 reset --hard 对齐；探针在原位置未知时没给文件夹（探针的 bug，已改）。未修：Windows 的 crate 先查后移动（见遗留） | 作废 |
+| R11 | 代码正确性：错误路径（逐行重读 R10 的改动） | 发现 4 条：①copy_tree 在 fs::copy 设好只读权限后才复制扩展属性，Linux 上只读文件的属性会丢；②move_back 把任何 stat 错误当成「文件夹不存在」，失败时可能删掉一个原本就在的空文件夹；③「留下一份」的提示用英文句点拼接，zh 里不对；④回收站里的命名管道或设备文件跨盘复制时 fs::copy 会一直等 | 作废。属性在填内容前复制；只把 NotFound 当成不存在；提示改成一整句可翻译的文字；特殊文件报错，请用户手动移出。tsc 0，core recycle 12/12 |
+| — | 口径调整（用户 2026-12-17 定） | 这一功能的剩余验收：只有会丢数据、会覆盖文件、或常见用法下结果错误的问题让计数归零；罕见边角（特殊文件、毫秒级竞态、FAT 细节）记入遗留，不归零。每轮固定清单：Windows 全量（clippy、cargo test、命令测试、tsc、vite build、界面检查两次比对）、WSL（clippy、recycle 测试、探针）、Mac 探针 | — |
+| R11 补 | 设计复查（用户要求：反复出问题先查设计） | 11 轮发现按区域统计：自写的 unix 移动/跨盘复制 10 条，macOS 原位置推断 6 条（其中 5 条来自标记），列表缓存 4 条（R8 后再无），界面 5 条，其他 4 条。根源：自己写了一个跨盘 mv。用户选 A：同盘仍是一步不替换的 rename；跨盘交给系统 /bin/mv，先移进目标盘上本次新建的空文件夹，再用不替换的 rename 放到下一个空名字；mv 失败时什么都不删，报错写明各部分在哪。删掉自写的 copy_tree、复制属性和时间、特殊文件处理及 2 个测试，新增 1 个测试（经暂存文件夹放到「item (2)」、失败时留下并指出暂存文件夹、只读文件夹可删）。用户另定：可移动磁盘不再投入（代码已写好、已测，保留，后续问题记遗留）。Windows clippy 0、12/12；WSL 15/15，探针全部 true（含 ext4 → /mnt/c 跨盘） | 设计调整，不计数 |
+| R12 | 回归（固定清单全跑） | Windows：clippy 0，cargo test 全量通过（core 299），命令测试 1/1，tsc 0，vite build 通过，界面检查 3 个各跑两次逐字一致，i18n 24/24，探针全部 true。WSL：clippy 0，15/15，探针全部 true（含 ext4 → /mnt/c 经 mv 跨盘）。Mac（f1a96e8）：clippy 0，17/17，探针在 APFS 映像上全部 true（含映像 → /tmp 经 mv 跨盘），连跑两次输出逐字一致 | 干净（1/3） |
+| R13 | 边界与退化输入 | 新测试：不在回收站里的路径（真实临时文件、空串、..、../x、/、C:\）做放回和永久删除都被拒，文件内容不变；空查询、空格、NUL、\、..、中文、表情、1 万字符查询都不 panic、下标不越界。Windows 13/13；WSL 16/16 连跑 5 次；Mac（88bd018）clippy 0、18/18 连跑 3 次、探针 11/11 true。测试脚本问题（不计代码问题）：新测试调用 restore/purge 会清缓存，和并行的缓存测试互相干扰（WSL 首跑 1 条 FAILED）；新测试改为也持 CACHE_TESTS 锁，只重跑这一项 | 干净（2/3） |
+| R14 | 机制通路存活（反证） | WSL 上临时改代码再还原：①让不替换的 rename 一律报「不支持」，退回路径下 recycle 16/16、探针 11/11 true（退回路径在改名前再查一次，空文件夹也不被替换）；②把 MV 指向不存在的程序，探针在跨盘一步报错停下，证明跨盘确实走 mv。代码已还原（逐字比对一致）。Windows：clippy 0，cargo test 全量通过（core 300），命令测试 1/1，tsc 0，界面检查两次逐字一致。发现：mv 启动不了时报错只有「No such file or directory」，并留下空的暂存文件夹（不丢数据，按口径记遗留）。清理：WSL 回收站里探针自己的条目 0、/tmp 临时目录已删；Mac 挂载 0、临时路径和 worktree 已删、pane 已关 | 干净（3/3），验收通过 |
+
+## 跨平台实测（探针 `core/examples/bin_probe.rs`，只动自己的文件）
+
+| 平台 | 结果 |
+|---|---|
+| Windows 11 | 列 31 项 106 ms；13 项检查全部为 true |
+| Linux（WSL Ubuntu 26.04） | 13 项全部为 true，含还原到另一块磁盘（ext4 到 `/mnt/c`） |
+| macOS 27.0.1 | 在临时磁盘映像上让 Finder 真实删除：解析出的原位置正确；13 项全部为 true；新删的文件 10 秒内都是「原位置未知」，按问文件夹还原 |
+
+没有完全磁盘访问权限时，探针报 "magpie needs Full Disk Access to read the Trash"，与设计一致。
+
+## 测试脚本的问题（不是代码的问题，记账）
+
+- 清空输入框用三击，没有选中全部文字，后续查询拼在旧词后面。依据：截图里输入框是 note。改为 Ctrl+A。
+- `windows_records_give_the_real_name` 在 macOS 上失败：测试对 Windows 路径调 `file_name()`，非 Windows 上反斜杠不是分隔符。
+  被测函数只在 Windows 用。改为比较整条路径。
+- 第一次在 Mac 上跑探针时 Finder 报 `AppleEvent已超时 (-1712)`：授权窗口没人点。用户在 自动化 → UnifyTerm 里打开 Finder 后通过。
+- 命令级测试第一版断言 `bin_count` 读缓存：两个槽本来就各自读，断言写错；但它暴露了 R2 记的代码问题。
+
+## 清理
+
+Mac：磁盘映像、临时目录、worktree、自己开的 pane 都已清理，`t71-magpie` 原样。用户在 自动化 → UnifyTerm 里打开了 Finder，
+是否关掉由用户决定。WSL：`~/magpie-bin-target`（3.4 GB 编译缓存）还在，删除命令被自动审核拦下，等用户决定。
+## 遗留
+
+1. Windows 放回：trash crate 先查名字再交给 shell 移动（FOF_NO_UI 含「全部是」），两步之间别的程序写入同名文件会被覆盖，文件夹会合并。窗口为毫秒级。根治：自己用 MoveFileExW（不带替换）移出 $R 文件再删 $I。
+2. trash crate 5.2.9 遇到没有 = 的 .trashinfo 行会 panic（freedesktop.rs:151）。现用 catch_unwind 转成错误（补丁）。根治：向上游提 PR（对外操作，需用户同意）。
+3. 跨盘放回时 /bin/mv 启动不了：报错只有「No such file or directory」，并留下空的 .magpie-restore-* 暂存文件夹。
+4. 可移动磁盘（macOS）：用户定不再投入。FAT/exFAT 上原位置和删除时间都显示未知。
+5. Linux「在回收站中显示」打开 trash:///，没有在桌面环境里验证过（WSL 无桌面）。
 # 验收记录 2026-12-17（标签页和范围图标，#10）
 
 ## 原因

@@ -15,6 +15,7 @@ mod clipboard;
 mod web;
 mod models;
 mod notices;
+mod bin;
 
 pub(crate) use stars::*;
 pub(crate) use local::*;
@@ -38,6 +39,13 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + S
         stars::start_sync,
         stars::open_repo,
         local::search_local,
+        bin::search_bin,
+        bin::bin_count,
+        bin::restore_bin,
+        bin::purge_bin,
+        bin::preview_bin,
+        bin::open_bin,
+        bin::open_full_disk_access_settings,
         local::search_by_image,
         preview::preview_thumb,
         settings::set_max_file_mb,

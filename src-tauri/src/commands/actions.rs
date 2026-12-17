@@ -257,6 +257,7 @@ pub(crate) async fn trash_path(state: State<'_, AppState>, path: String, confirm
         .await
         .map_err(err_str)?
         .map_err(err_str)?;
+    magpie_core::recycle::forget_listing(); // the bin scope lists it at once
     let conn = state.db.lock().await;
     let _ = files::forget_path(&conn, &path);
     Ok(String::new())

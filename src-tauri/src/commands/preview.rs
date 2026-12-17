@@ -4,7 +4,7 @@ use crate::*;
 
 /// The longest side of an image in the preview, in pixels: the pane is 372
 /// logical pixels wide.
-const PREVIEW_IMAGE_SIDE: u32 = 560;
+pub(crate) const PREVIEW_IMAGE_SIDE: u32 = 560;
 
 /// Thumbnail of a query image for the input-row chip. Read-only, never stored.
 // async: decodes an image from disk, off the main thread

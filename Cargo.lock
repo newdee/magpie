@@ -3738,6 +3738,7 @@ dependencies = [
  "if-addrs",
  "ignore",
  "image",
+ "libc",
  "libloading 0.9.0",
  "listeners",
  "log",
