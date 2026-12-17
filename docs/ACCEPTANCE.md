@@ -1,3 +1,70 @@
+# 验收记录 2026-12-17（macOS 内存 16.7 GB；数据库每次打开都改表结构；剪贴板 ⌘⌫）
+
+## 原因
+
+- 用户在 Mac 上觉得电脑很卡。v0.6.16 的 magpie 实测 footprint 16.7 GB（峰值 18.8 GB），其中 16 GB 是大块
+  malloc：34 × 192 MiB、96 × 48 MiB、210 × 12 MiB。这三个尺寸正好是 e5-small 一批 16 段、512 token 时的
+  注意力矩阵、前馈中间层、隐藏层。CPU 采样里有 `Espresso::elementwise_kernel_cpu`（CoreML 的运行时）。
+- 用户在 Mac 的剪贴板里选中一条按 ⌘ + 删除键删不掉，也没找到清空的地方。
+
+## 定性
+
+1. **内存（共性，结构）**：`ort` 2.0.0-rc.15 给每个新会话默认设 `AutoDevicePolicy::MaxEfficiency`
+   （`session/builder/mod.rs:123`），macOS 上这会在我们的 CPU provider 旁边注册 CoreML。CoreML 按输入形状
+   编译并留住缓冲区。建会话的 4 处（e5 两种加载、SigLIP、OCR）都受影响。Windows 没有 CoreML，所以那边一直是
+   0.8 GB。根治：一个共享的 `threads::DEVICE_POLICY = PreferCPU`，OCR/SigLIP 改走 `threads::session_builder`，
+   fastembed 的两种选项都加 `with_auto_device`。
+2. **每批段数（边界）**：去掉 CoreML 后 Mac 峰值仍有 2.7 GB。macOS 的分配器留着一次运行释放的内存
+   （`malloc_zone_pressure_relief` 实测还回 0 MB），所以峰值看一次运行要多少：注意力与「批 × 长度²」成正比。
+   `PASSAGE_BATCH` 16 → 4。
+3. **数据库（共性，结构）**：剪贴板端到端测试里，重启后第一次删除偶尔报 `no such table: clips`。原因是迁移
+   每次打开都 `DROP TRIGGER files_rev_au` 再建，表结构版本每次 +2；别的连接上碰到这次变化的 FTS5 写入随机失败。
+   所有带全文索引的表（clips、files、repos、history、bookmarks……）的写入都会碰到。根治：只在触发器不存在或是
+   2026-10-21 那个没有 WHEN 的旧版时才重建；并加不变量测试「打开最新的库不改表结构」。
+4. **⌘⌫（边界）**：删除剪贴条只认 Delete 键，Mac 键盘要按 fn 才有。Mac 改用 ⌘⌫（Finder 的习惯），
+   Windows/Linux 的 Ctrl+Backspace 仍是删词。
+
+## 改动
+
+- `core/src/threads.rs`：`DEVICE_POLICY`、`session_builder`；`ocr.rs`、`siglip.rs` 改用它；`embed.rs` 两处加
+  `with_auto_device`，`PASSAGE_BATCH = 4`。
+- `core/src/db.rs`：`files_rev_au` 按条件重建；两个测试。
+- `core/examples/embed_mem.rs`：内存探针（三种长度各 8×16 段，打印每段后的内存）。
+- 前端：`deletesClips`；页脚和菜单显示 ⌘⌫ / Ctrl+Del；设置里「清除」要点两次；新增一条 Tip；README 中英文。
+
+## 数据
+
+| 项目 | 改前 | 改后 |
+|---|---|---|
+| Mac，e5 探针，载入后 | 1198 MB | 818–820 MB |
+| Mac，8×16 段长文本 | 8 分钟没跑完，footprint 15 GB，在用交换区 | 1424–1425 ms / 16 段 |
+| Mac，峰值 | 15 GB 以上 | 1500–1501 MB（批 16 时 2741 MB） |
+| Windows，峰值 / 每 16 段长文本 | 814 MB / 2903 ms | 818 MB / 3094 ms |
+| 3 线程反复打开库时写 3000 轮 | 1–10 次失败，6697 ms | 0 次，2069 ms |
+| 打开一次库后的 schema_version | 74 → 76 | 74 → 74 |
+
+## 验收
+
+| 轮 | 视角 | 做了什么 / 数字 | 结果 |
+|---|---|---|---|
+| R1 | 静态一致 | 读 diff：探针里 `relief` 选项实测无效却留着；`schema_race` 示例与新单元测试重复 | 作废，删掉 |
+| R2 | 机制存活 | OCR 经新 builder 读出截图文字；Mac 上 SigLIP 768 维、范数 1.000；探针传 16 段一调，峰值仍等于批 4 的值（`PASSAGE_BATCH` 生效）；把触发器条件改成恒真，两个新测试都失败；core 287/0，clippy 0，tsc 0；T73 20/20 ×3 | 干净 |
+| R3 | 原行为不变 | 真实应用两次「semantic model ready」，日志 0 条 ERROR/WARN，`enable_cpu_mem_arena:0`；Windows 内存不变（814 → 818 MB）；查询路径未改（`embed_query` 仍 batch None）；workspace 全量测试 | 干净 |
+| R4 | 可复现 | Mac 探针连跑两次：峰值 1501/1500 MB，载入 820/818 MB，丢弃后 544/543 MB；T73 连跑 3 次都是 20/20 | 干净 |
+
+## 测试脚本的问题（不是代码的问题，记账）
+
+- T73 第一次 11/19：复制的配置里带着真实 token，启动时发了一次请求（GitHub 回 401）。seed 脚本现在删掉 token 并检查。
+- 期望「删最新一条」：6 条剪贴同样匹配 "t73"，顺序不固定。改为期望删「按键前选中的那条」，存储仍经 API 读。
+- 页脚 `<kbd>` 是「Ctrl⌦」一整块，按整串比对不上。改为包含。
+- 每个阶段连上后的第一个按键页面收不到（记录到 0 个 keydown；第二阶段重载后前 2 次 Shift 都丢）。依据：页面的
+  捕获监听一个事件都没收到，应用无从处理。测试现在先按 Shift 直到页面收到，收不到的按键单独报「没送到」。
+
+## 遗留
+
+- `ort` 升级时要确认 `DEVICE_POLICY` 仍然生效（默认策略可能再变）。
+- Mac 上丢弃模型后 footprint 仍有约 540 MB：分配器留着的空闲内存，pressure relief 还不回来。
+
 # 验收记录 2026-12-17（GitHub 拒绝 token 时提示更换，启动时不再用失效的 token 同步）
 
 ## 原因

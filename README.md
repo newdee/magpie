@@ -101,7 +101,7 @@ Use `Shift+Tab` to switch between all, bookmarks and history. Press `Enter` to o
 
 Clipboard history is off by default. When enabled, magpie keeps its own local history of copied text and images. The Clipboard tab lists recent entries on an empty query, and you can search copied images by describing them. Thumbnails help identify image clips.
 
-Press `Enter` to copy a clip back or `Shift+Enter` to paste into your previous app. Use `Shift` with the arrows to select multiple clips, `Enter` to copy them together, and `Ctrl+Delete` to delete. `Ctrl+P` pins a clip above the others and keeps it through automatic cleanup. Set a retention limit by count (500, 2,000 or unlimited) and age (7 days, 30 days or forever), or clear the history in Settings.
+Press `Enter` to copy a clip back or `Shift+Enter` to paste into your previous app. Use `Shift` with the arrows to select multiple clips, `Enter` to copy them together, and `Ctrl+Delete` (`⌘⌫` on macOS) to delete. `Ctrl+P` pins a clip above the others and keeps it through automatic cleanup. Set a retention limit by count (500, 2,000 or unlimited) and age (7 days, 30 days or forever), or clear the whole history in Settings, which asks you to click twice. Clearing also removes pinned clips.
 
 On Windows and macOS, magpie skips clips that password managers mark as confidential. In ordinary clips, it masks recognized secrets such as GitHub, OpenAI, AWS and Slack keys, JWTs, private keys, values after labels such as `password =` or `API_KEY:`, and single words that mix three character classes like generated passwords.
 
@@ -198,7 +198,7 @@ Export or import your settings in one step. Exports exclude the GitHub token and
 | `Shift+Tab` | Cycle Local or Web scopes, or change Stars sorting. |
 | `Shift+Enter` | Paste selected clips into the previous app. |
 | `Shift`+ `↑` or `↓` | Extend the selection in Clipboard. |
-| `Ctrl+Delete` | Delete the selected clips. |
+| `Ctrl+Delete` (`⌘⌫` on macOS) | Delete the selected clips. |
 | `→` / `←` | Open or close the preview. Open it with the cursor at the end of the query. |
 | `Alt+,` or `Ctrl+,` (`⌘,` on macOS) | Switch between Settings and search. |
 | `Esc` | Close the action menu, clear an image query, close Settings or hide the window, in that order. |

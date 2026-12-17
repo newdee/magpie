@@ -777,6 +777,18 @@ function tabFromKey(
   return ok ? Number(m[1]) - 1 : null;
 }
 
+/// Whether a keydown asks to delete the selected clips. Ctrl/Cmd+Delete
+/// everywhere; on macOS also ⌘⌫: a Mac keyboard's delete key is Backspace
+/// (Delete needs fn), and ⌘⌫ is how macOS deletes an item (Finder). Not
+/// Ctrl+Backspace elsewhere: there it deletes the word before the caret.
+function deletesClips(
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
+  mac: boolean,
+): boolean {
+  if (e.key === "Delete") return e.ctrlKey || e.metaKey;
+  return mac && e.key === "Backspace" && e.metaKey && !e.ctrlKey && !e.altKey;
+}
+
 /// Native dialogs take focus from the palette. While one is up, a
 /// hide-on-blur must not fire, or the palette vanishes under its own dialog.
 let holdOpenCount = 0;
@@ -1058,6 +1070,7 @@ export default function App() {
   // connected: the token field stays folded until "Change token"
   const [tokenEditing, setTokenEditing] = useState(false);
   const [disconnectArmed, setDisconnectArmed] = useState(false);
+  const [clearClipsArmed, setClearClipsArmed] = useState(false);
   const [imageQuery, setImageQuery] = useState<ImageQuery | null>(null);
   const [repoSort, setRepoSort] = useState<RepoSort>(() => {
     const saved = localStorage.getItem("magpie.sort") as RepoSort | null;
@@ -2980,6 +2993,7 @@ export default function App() {
             {
               key: "delete",
               label: t("Delete from history"),
+              shortcut: IS_MAC ? "⌘⌫" : "Ctrl+Del",
               run: () => act(invoke("delete_clip", { clipId: hit.id }).then(refresh)),
             },
           ];
@@ -3397,7 +3411,8 @@ export default function App() {
           move((s) => Math.max(s - PAGE, 0));
           break;
         case "Delete":
-          if ((e.ctrlKey || e.metaKey) && source === "clips" && max >= 0) {
+        case "Backspace":
+          if (deletesClips(e, IS_MAC) && source === "clips" && max >= 0) {
             e.preventDefault();
             void deleteSelectedClips();
           }
@@ -3951,7 +3966,7 @@ export default function App() {
       ? [
           { key: "paste", drop: 2, node: <><Keys keys={["⇧", "⏎"]} /> {t("paste")}</> },
           { key: "select", drop: 6, node: <><Keys keys={["⇧", "↑↓"]} /> {t("select")}</> },
-          { key: "delete", drop: 3, node: <><Keys keys={[MOD, "⌦"]} /> {t("delete")}</> },
+          { key: "delete", drop: 3, node: <><Keys keys={[MOD, IS_MAC ? "⌫" : "⌦"]} /> {t("delete")}</> },
         ]
       : []),
     ...(source === "local" || source === "web" || source === "github-stars"
@@ -6190,6 +6205,12 @@ export default function App() {
                         <button
                           className="danger-btn"
                           onClick={async () => {
+                            // asks twice, like Disconnect: it cannot be undone
+                            if (!clearClipsArmed) {
+                              setClearClipsArmed(true);
+                              return;
+                            }
+                            setClearClipsArmed(false);
                             try {
                               await invoke("clear_clips_now");
                               await refreshStatus();
@@ -6197,8 +6218,9 @@ export default function App() {
                               setLastError(String(e));
                             }
                           }}
+                          onBlur={() => setClearClipsArmed(false)}
                         >
-                          {t("Clear")}
+                          {clearClipsArmed ? t("Click again to clear") : t("Clear")}
                         </button>
                       </div>
                     </>

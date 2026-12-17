@@ -351,6 +351,8 @@ const ZH: Record<string, string> = {
   // launch tips (extras.ts TIPS)
   "Ctrl+P pins a clip — it sorts first and never gets pruned":
     "Ctrl+P 钉住剪贴条——置顶显示且永不被清理",
+  "Ctrl+Delete deletes the selected clips (⌘⌫ on a Mac); Settings → Clipboard → Clear history empties it all":
+    "Ctrl+Delete 删除选中的剪贴条（Mac 上是 ⌘⌫）；设置 → 剪贴板 → 清空历史 可一次清空全部",
   "The query box is a calculator: 3*(5+2)^2 — Enter copies the answer":
     "输入框就是计算器：3*(5+2)^2——Enter 复制结果",
   "Type : then a keyword to find emoji — :fire or :火":
@@ -606,6 +608,7 @@ const ZH: Record<string, string> = {
   forever: "永久",
   "Clear history": "清空历史",
   "Delete every recorded clip permanently.": "永久删除所有已记录的剪贴内容。",
+  "Click again to clear": "再点一次清空",
   // settings: system
   Updates: "更新",
   "Version {v} is available.": "新版本 {v} 可用。",

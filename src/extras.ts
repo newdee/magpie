@@ -164,6 +164,7 @@ export const TIPS_KEY = "magpie.tips";
  * doubles as the i18n key (translated in i18n.ts like everything else). */
 export const TIPS: string[] = [
   "Ctrl+P pins a clip — it sorts first and never gets pruned",
+  "Ctrl+Delete deletes the selected clips (⌘⌫ on a Mac); Settings → Clipboard → Clear history empties it all",
   "The query box is a calculator: 3*(5+2)^2 — Enter copies the answer",
   "Type : then a keyword to find emoji — :fire or :火",
   "gh magpie searches GitHub straight from the box — prefixes are editable in settings",
