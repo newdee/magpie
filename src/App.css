@@ -655,6 +655,71 @@ html.preview-root #root {
   background: var(--accent-soft);
 }
 
+/* icons on the tabs and scopes (#10): line icons in the text colour, so the
+   active one takes the theme's accent with its label */
+.source:has(> .tab-icon) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tab-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* a user's own icon file (src/icons/github-tab.svg) keeps its own drawing */
+span.tab-icon {
+  display: inline-flex;
+  stroke: none;
+}
+span.tab-icon > svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* the tab row and the search box; the current tab's mark sits faint behind
+   them, cut off at the bottom of the box so it never reaches the results */
+.head {
+  position: relative;
+  isolation: isolate;
+}
+.source-mark-band {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.source-mark {
+  position: absolute;
+  top: 6px;
+  right: 22px;
+  width: 92px;
+  height: 92px;
+  color: var(--accent);
+  stroke-width: 1.4;
+  opacity: 0.2;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 92%);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent 92%);
+  animation: mark-in 0.22s ease-out;
+}
+@keyframes mark-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .source-mark {
+    animation: none;
+  }
+}
+
 /* ---------- input row ---------- */
 
 .input-row {
@@ -1107,6 +1172,7 @@ input.query:active {
 /* settings is its own page: everything palette-related disappears */
 .settings-mode .source-row,
 .settings-mode .input-row,
+.settings-mode .source-mark-band,
 .settings-mode .index-hint,
 .settings-mode .collapse-bar,
 .settings-mode .results,

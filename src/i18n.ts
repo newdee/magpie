@@ -211,6 +211,9 @@ const ZH: Record<string, string> = {
   "Don't show this again": "不再提醒这条",
   "Store app": "商店应用",
   "Date in the search box": "搜索框里显示日期",
+  "Tab icons": "标签页图标",
+  "An icon on each tab and scope, and the current tab's mark, faint, behind the search box.":
+    "每个标签页和范围前加图标，搜索框后面淡淡地显示当前标签页的图标。",
   Pinned: "置顶",
   "Pinned folders": "置顶文件夹",
   "Up to {n} folders at the top of the empty box, in this order; Enter opens one. They need not be indexed.":

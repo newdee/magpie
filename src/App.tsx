@@ -25,11 +25,14 @@ import {
   setRecallEnabled,
   todayLineEnabled,
   setTodayLineEnabled,
+  tabIconsEnabled,
+  setTabIconsEnabled,
   todayText,
   type TodayLine,
 } from "./extras";
 import { DEFAULT_THEME, THEME_GROUPS, THEME_LABEL, isTheme, type Theme } from "./themes";
 import { auroraTokens, hourOfDay } from "./aurora";
+import { TabIcon } from "./icons";
 import { currentLang, loadLangPref, resolveLang, setLang, t, tf, type LangPref } from "./i18n";
 import "./App.css";
 
@@ -601,6 +604,7 @@ const LOCAL_KEYS = [
   "magpie.recents",
   "magpie.recall",
   "magpie.todayline",
+  "magpie.tabicons",
   "magpie.taborder",
   "magpie.tabhidden",
   "magpie.defaulttab",
@@ -1315,6 +1319,7 @@ export default function App() {
   const [recallOn, setRecallOn] = useState(recallEnabled);
   // the date in the empty search box (#13), fetched each time the box empties
   const [todayOn, setTodayOn] = useState(todayLineEnabled);
+  const [tabIconsOn, setTabIconsOn] = useState(tabIconsEnabled);
   const [todayLine, setTodayLine] = useState<TodayLine | null>(null);
   // the scripts folder (scripts.rs) and how many commands it holds
   const [scriptsInfo, setScriptsInfo] = useState<{ dir: string; custom: boolean; count: number } | null>(null);
@@ -4046,6 +4051,13 @@ export default function App() {
       ref={panelRef}
       onKeyDown={onKeyDown}
     >
+      {/* the tab row and the search box: the tab's mark sits faint behind both */}
+      <div className="head">
+      {tabIconsOn && (
+        <span className="source-mark-band" aria-hidden="true">
+          <TabIcon key={source} id={source} className="source-mark" />
+        </span>
+      )}
       <div className="source-row" data-tauri-drag-region>
         {sources.map((s, i) => (
           <button
@@ -4059,6 +4071,7 @@ export default function App() {
                 : `${tabKeys === "alt" ? (IS_MAC ? "⌥" : "Alt+") : IS_MAC ? "⌘" : "Ctrl+"}${i + 1}`
             }
           >
+            {tabIconsOn && <TabIcon id={s.id} />}
             {t(s.label)}
           </button>
         ))}
@@ -4072,6 +4085,7 @@ export default function App() {
                 tabIndex={-1}
                 title={tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) })}
               >
+                {tabIconsOn && <TabIcon id={s.id} />}
                 {t(s.label)}
               </button>
             ))}
@@ -4087,6 +4101,7 @@ export default function App() {
                 tabIndex={-1}
                 title={tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) })}
               >
+                {tabIconsOn && <TabIcon id={s.id} />}
                 {t(s.label)}
               </button>
             ))}
@@ -4106,6 +4121,7 @@ export default function App() {
                 tabIndex={-1}
                 title={tf("Sort by {s}", { s: t(s.label) })}
               >
+                {tabIconsOn && <TabIcon id={s.id} />}
                 {t(s.label)}
               </button>
             ))}
@@ -4220,6 +4236,7 @@ export default function App() {
             />
           </svg>
         </button>
+      </div>
       </div>
 
       {/* the tip or the day's couplet, right under the box it is about: below
@@ -4586,6 +4603,32 @@ export default function App() {
                             setTodayOn(o.on);
                             setTodayLineEnabled(o.on);
                             void refreshResults();
+                          }}
+                        >
+                          {t(o.label)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="set-row">
+                    <div className="set-label">
+                      <span className="set-name">{t("Tab icons")}</span>
+                      <span className="set-desc">
+                        {t("An icon on each tab and scope, and the current tab's mark, faint, behind the search box.")}
+                      </span>
+                    </div>
+                    <div className="pill-row">
+                      {[
+                        { label: "off", on: false },
+                        { label: "on", on: true },
+                      ].map((o) => (
+                        <button
+                          key={o.label}
+                          className={`source ${tabIconsOn === o.on ? "active" : ""}`}
+                          onClick={() => {
+                            setTabIconsOn(o.on);
+                            setTabIconsEnabled(o.on);
                           }}
                         >
                           {t(o.label)}

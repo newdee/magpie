@@ -136,6 +136,27 @@ export function setTodayLineEnabled(on: boolean): void {
   }
 }
 
+// ---------- icons on the tabs and scopes, and the tab's mark (#10) ----------
+
+export const TAB_ICONS_KEY = "magpie.tabicons";
+
+/** On unless turned off. */
+export function tabIconsEnabled(): boolean {
+  try {
+    return localStorage.getItem(TAB_ICONS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setTabIconsEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(TAB_ICONS_KEY, on ? "1" : "0");
+  } catch {
+    /* the choice just won't persist */
+  }
+}
+
 /** Today, as the empty search box shows it on its right (today_line in
  *  chinese_calendar.rs): the date and weekday, and in a Chinese interface the
  *  Chinese-calendar day with its festival or the solar term that begins. */
