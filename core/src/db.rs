@@ -182,15 +182,6 @@ fn migrate_steps(conn: &Connection) -> Result<()> {
             INSERT INTO meta(key, value) VALUES ('files_rev', '1')
             ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
         END;
-        -- only a real move: the indexer's upsert writes folder_id back
-        -- unchanged on every content change (dropped first: a build of
-        -- 2026-10-21 made it without the WHEN)
-        DROP TRIGGER IF EXISTS files_rev_au;
-        CREATE TRIGGER files_rev_au AFTER UPDATE OF path, folder_id ON files
-        WHEN old.path IS NOT new.path OR old.folder_id IS NOT new.folder_id BEGIN
-            INSERT INTO meta(key, value) VALUES ('files_rev', '1')
-            ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
-        END;
 
         -- pre-1.0 schema step: single-vector-per-file replaced by chunks;
         -- dropped vectors rebuild automatically on the next index pass
@@ -373,6 +364,28 @@ fn migrate_steps(conn: &Connection) -> Result<()> {
         "#,
     )
     .context("run migrations")?;
+
+    // only a real move: the indexer's upsert writes folder_id back unchanged
+    // on every content change. A build of 2026-10-21 made it without the
+    // WHEN, so that one is remade. Only then: dropping and remaking it on
+    // every open changed the schema each time, and a write on another
+    // connection that met the change failed with "no such table: clips"
+    // (FTS5 tables do not recover from a schema change mid-statement).
+    let rev_au: Option<String> = conn
+        .query_row("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'files_rev_au'", [], |r| r.get(0))
+        .optional()?;
+    if !rev_au.is_some_and(|sql| sql.contains("WHEN")) {
+        conn.execute_batch(
+            r#"
+            DROP TRIGGER IF EXISTS files_rev_au;
+            CREATE TRIGGER files_rev_au AFTER UPDATE OF path, folder_id ON files
+            WHEN old.path IS NOT new.path OR old.folder_id IS NOT new.folder_id BEGIN
+                INSERT INTO meta(key, value) VALUES ('files_rev', '1')
+                ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+            END;
+            "#,
+        )?;
+    }
 
     // additive column migrations (SQLite has no ADD COLUMN IF NOT EXISTS):
     // clips grew image support in 0.1.19
@@ -912,6 +925,59 @@ mod tests {
         assert_eq!(removed, 1);
         assert!(fts_search(&conn, "scraping", 10).unwrap().is_empty());
         assert!(all_repo_chunk_embeddings(&conn).unwrap().is_empty());
+    }
+
+    fn schema_version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA schema_version", [], |r| r.get(0)).unwrap()
+    }
+
+    /// Every open runs the migration. On an up-to-date database it must not
+    /// change the schema: a change makes writes on the app's other
+    /// connections fail at random ("no such table: clips" from the FTS5
+    /// triggers), which is how a clip once refused to be deleted.
+    #[test]
+    fn opening_an_up_to_date_database_leaves_its_schema_alone() {
+        let dir = std::env::temp_dir().join(format!("magpie-schema-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("t.db");
+        let first = open(&path).unwrap();
+        let before = schema_version(&first);
+        for _ in 0..3 {
+            drop(open(&path).unwrap());
+        }
+        assert_eq!(schema_version(&first), before, "an open changed the schema");
+        drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The 2026-10-21 build made files_rev_au without its WHEN: that one is
+    /// still remade, once.
+    #[test]
+    fn the_old_files_rev_au_is_remade_with_its_when_once() {
+        let dir = std::env::temp_dir().join(format!("magpie-revau-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("t.db");
+        let conn = open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TRIGGER files_rev_au;
+             CREATE TRIGGER files_rev_au AFTER UPDATE OF path, folder_id ON files BEGIN
+                 INSERT INTO meta(key, value) VALUES ('files_rev', '1')
+                 ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+             END;",
+        )
+        .unwrap();
+        drop(conn);
+        let trigger = |c: &Connection| -> String {
+            c.query_row("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'files_rev_au'", [], |r| r.get(0))
+                .unwrap()
+        };
+        let conn = open(&path).unwrap();
+        assert!(trigger(&conn).contains("WHEN"), "the old trigger was remade");
+        let after_fix = schema_version(&conn);
+        drop(open(&path).unwrap());
+        assert_eq!(schema_version(&conn), after_fix, "and only once");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
