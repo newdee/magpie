@@ -25,8 +25,11 @@ import {
   setRecallEnabled,
   todayLineEnabled,
   setTodayLineEnabled,
-  tabIconsEnabled,
-  setTabIconsEnabled,
+  bgIconEnabled,
+  setBgIconEnabled,
+  scopePlace,
+  setScopePlace,
+  type ScopePlace,
   todayText,
   type TodayLine,
 } from "./extras";
@@ -1362,7 +1365,8 @@ export default function App() {
   const [recallOn, setRecallOn] = useState(recallEnabled);
   // the date in the empty search box (#13), fetched each time the box empties
   const [todayOn, setTodayOn] = useState(todayLineEnabled);
-  const [tabIconsOn, setTabIconsOn] = useState(tabIconsEnabled);
+  const [bgIconOn, setBgIconOn] = useState(bgIconEnabled);
+  const [scopePlaceOn, setScopePlaceOn] = useState<ScopePlace>(scopePlace);
   const [todayLine, setTodayLine] = useState<TodayLine | null>(null);
   // the scripts folder (scripts.rs) and how many commands it holds
   const [scriptsInfo, setScriptsInfo] = useState<{ dir: string; custom: boolean; count: number } | null>(null);
@@ -1419,6 +1423,8 @@ export default function App() {
   showSettingsRef.current = showSettings;
 
   const source = (sources[sourceIdx] ?? sources[0]).id;
+  // the faint mark behind the head: the tab's, and in Local the scope's (#10)
+  const markId = source === "local" && localScope !== "all" ? localScope : source;
   // Web: a faint "⌘⏎ search in browser" right after the typed text (#5),
   // placed by measuring the text in the input's own font; hidden when it
   // would not fit before the input's end
@@ -4202,6 +4208,32 @@ export default function App() {
     });
   }, []);
 
+  // the scopes share the tab row while both fit (#10). The hidden copy keeps
+  // their width measurable while they sit under the search box, so the
+  // choice cannot flip back and forth. Measured on every render and resize.
+  const tabRowRef = useRef<HTMLDivElement>(null);
+  const tabGroupRef = useRef<HTMLSpanElement>(null);
+  const subMeasureRef = useRef<HTMLSpanElement>(null);
+  const [rowFits, setRowFits] = useState(true);
+  const [, setWinTick] = useState(0);
+  useEffect(() => {
+    const onResize = () => setWinTick((n) => n + 1);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  useLayoutEffect(() => {
+    const row = tabRowRef.current;
+    const tabs = tabGroupRef.current;
+    const sub = subMeasureRef.current;
+    if (!row || !tabs || !sub) return;
+    const cs = getComputedStyle(row);
+    const room = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const need =
+      tabs.getBoundingClientRect().width + (parseFloat(cs.columnGap) || 0) + sub.getBoundingClientRect().width;
+    const fits = need <= room;
+    if (fits !== rowFits) setRowFits(fits);
+  });
+
   // a fresh install opens here: what magpie does, then whether to download
   // the semantic model (#8). Nothing is downloaded before this is answered.
   if (status?.semantic === "undecided") {
@@ -4221,6 +4253,63 @@ export default function App() {
     );
   }
 
+  // the scopes (Local, Web) or the sort (Stars): in the tab row, under the
+  // search box, or as the hidden copy that only measures their width
+  const subItems: { id: string; label: string; on: boolean; pick: () => void; title: string }[] =
+    source === "local"
+      ? SCOPES.map((s) => ({
+          id: s.id,
+          label: s.label,
+          on: localScope === s.id,
+          pick: () => setScope(s.id),
+          title: tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) }),
+        }))
+      : source === "web"
+        ? WEB_SCOPES.map((s) => ({
+            id: s.id,
+            label: s.label,
+            on: webScope === s.id,
+            pick: () => setWebScope(s.id),
+            title: tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) }),
+          }))
+        : source === "github-stars"
+          ? SORTS.map((s) => ({
+              id: s.id,
+              label: s.label,
+              on: repoSort === s.id,
+              pick: () => {
+                setRepoSort(s.id);
+                localStorage.setItem("magpie.sort", s.id);
+                inputRef.current?.focus();
+              },
+              title: tf("Sort by {s}", { s: t(s.label) }),
+            }))
+          : [];
+  const subUnder = scopePlaceOn === "under" || !rowFits;
+  const subGroup = (where: "row" | "under" | "measure") => {
+    if (subItems.length === 0) return null;
+    const live = where !== "measure";
+    return (
+      <span
+        className={`sort-group ${where === "under" ? "under" : "row"} ${live ? "" : "measure"}`}
+        ref={live ? undefined : subMeasureRef}
+        aria-hidden={live ? undefined : true}
+      >
+        {subItems.map((s) => (
+          <button
+            key={s.id}
+            className={`source ${s.on ? "active" : ""}`}
+            onClick={live ? s.pick : undefined}
+            tabIndex={-1}
+            title={live ? s.title : undefined}
+          >
+            {t(s.label)}
+          </button>
+        ))}
+      </span>
+    );
+  };
+
   return (
     <div
       className={`panel ${showSettings ? "settings-mode" : ""} ${
@@ -4229,82 +4318,35 @@ export default function App() {
       ref={panelRef}
       onKeyDown={onKeyDown}
     >
-      {/* the tab row and the search box: the tab's mark sits faint behind both */}
+      {/* the tab row and the search box: the mark of the tab (in Local, of the
+          scope, "all" aside) sits faint behind both */}
       <div className="head">
-      {tabIconsOn && (
+      {bgIconOn && (
         <span className="source-mark-band" aria-hidden="true">
-          <TabIcon key={source} id={source} className="source-mark" />
+          <TabIcon key={markId} id={markId} className="source-mark" />
         </span>
       )}
-      <div className="source-row" data-tauri-drag-region>
-        {sources.map((s, i) => (
-          <button
-            key={s.id}
-            className={`source ${i === sourceIdx ? "active" : ""}`}
-            onClick={() => switchSource(i)}
-            tabIndex={-1}
-            title={
-              tabKeys === "off" || i >= 9
-                ? undefined
-                : `${tabKeys === "alt" ? (IS_MAC ? "⌥" : "Alt+") : IS_MAC ? "⌘" : "Ctrl+"}${i + 1}`
-            }
-          >
-            {tabIconsOn && <TabIcon id={s.id} />}
-            {t(s.label)}
-          </button>
-        ))}
-        {source === "local" && (
-          <span className="sort-group">
-            {SCOPES.map((s) => (
-              <button
-                key={s.id}
-                className={`source ${localScope === s.id ? "active" : ""}`}
-                onClick={() => setScope(s.id)}
-                tabIndex={-1}
-                title={tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) })}
-              >
-                {tabIconsOn && <TabIcon id={s.id} />}
-                {t(s.label)}
-              </button>
-            ))}
-          </span>
-        )}
-        {source === "web" && (
-          <span className="sort-group">
-            {WEB_SCOPES.map((s) => (
-              <button
-                key={s.id}
-                className={`source ${webScope === s.id ? "active" : ""}`}
-                onClick={() => setWebScope(s.id)}
-                tabIndex={-1}
-                title={tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) })}
-              >
-                {tabIconsOn && <TabIcon id={s.id} />}
-                {t(s.label)}
-              </button>
-            ))}
-          </span>
-        )}
-        {source === "github-stars" && (
-          <span className="sort-group">
-            {SORTS.map((s) => (
-              <button
-                key={s.id}
-                className={`source ${repoSort === s.id ? "active" : ""}`}
-                onClick={() => {
-                  setRepoSort(s.id);
-                  localStorage.setItem("magpie.sort", s.id);
-                  inputRef.current?.focus();
-                }}
-                tabIndex={-1}
-                title={tf("Sort by {s}", { s: t(s.label) })}
-              >
-                {tabIconsOn && <TabIcon id={s.id} />}
-                {t(s.label)}
-              </button>
-            ))}
-          </span>
-        )}
+      <div className="source-row" ref={tabRowRef} data-tauri-drag-region>
+        <span className="tab-group" ref={tabGroupRef} data-tauri-drag-region>
+          {sources.map((s, i) => (
+            <button
+              key={s.id}
+              className={`source tab ${i === sourceIdx ? "active" : ""}`}
+              onClick={() => switchSource(i)}
+              tabIndex={-1}
+              title={
+                tabKeys === "off" || i >= 9
+                  ? undefined
+                  : `${tabKeys === "alt" ? (IS_MAC ? "⌥" : "Alt+") : IS_MAC ? "⌘" : "Ctrl+"}${i + 1}`
+              }
+            >
+              <TabIcon id={s.id} />
+              {t(s.label)}
+            </button>
+          ))}
+        </span>
+        {scopePlaceOn === "row" && subGroup("measure")}
+        {!subUnder && subGroup("row")}
       </div>
 
       <div className="input-row">
@@ -4417,11 +4459,13 @@ export default function App() {
           </svg>
         </button>
       </div>
-      </div>
+      {subUnder && subGroup("under")}
 
       {/* the tip or the day's couplet, right under the box it is about: below
-          the list it sat under the pins and the cards, near the footer */}
-      {tipsIdle && (
+          the list it sat under the pins and the cards, near the footer. The
+          scopes take its line when they sit under the box. Inside the head,
+          so the background icon has room behind it. */}
+      {tipsIdle && !(subUnder && subItems.length > 0) && (
         <div className="tip-row">
           {/* keyed so React swaps the node and the enter animation replays */}
           <span key={tip} className={`tip-text ${tipPhase === "out" ? "leaving" : ""}`}>
@@ -4438,6 +4482,7 @@ export default function App() {
           </span>
         </div>
       )}
+      </div>
 
       {indexHint && <div className="index-hint">{indexHint}</div>}
 
@@ -4793,9 +4838,9 @@ export default function App() {
 
                   <div className="set-row">
                     <div className="set-label">
-                      <span className="set-name">{t("Tab icons")}</span>
+                      <span className="set-name">{t("Background icon")}</span>
                       <span className="set-desc">
-                        {t("An icon on each tab and scope, and the current tab's mark, faint, behind the search box.")}
+                        {t("The current tab's icon, faint, behind the search box; in Local Files, the scope's.")}
                       </span>
                     </div>
                     <div className="pill-row">
@@ -4805,10 +4850,38 @@ export default function App() {
                       ].map((o) => (
                         <button
                           key={o.label}
-                          className={`source ${tabIconsOn === o.on ? "active" : ""}`}
+                          className={`source ${bgIconOn === o.on ? "active" : ""}`}
                           onClick={() => {
-                            setTabIconsOn(o.on);
-                            setTabIconsEnabled(o.on);
+                            setBgIconOn(o.on);
+                            setBgIconEnabled(o.on);
+                          }}
+                        >
+                          {t(o.label)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="set-row">
+                    <div className="set-label">
+                      <span className="set-name">{t("Scope position")}</span>
+                      <span className="set-desc">
+                        {t("In the tab row, the scopes move under the search box when the window is too narrow for both.")}
+                      </span>
+                    </div>
+                    <div className="pill-row">
+                      {(
+                        [
+                          { label: "In the tab row", v: "row" },
+                          { label: "Under the search box", v: "under" },
+                        ] as const
+                      ).map((o) => (
+                        <button
+                          key={o.v}
+                          className={`source ${scopePlaceOn === o.v ? "active" : ""}`}
+                          onClick={() => {
+                            setScopePlaceOn(o.v);
+                            setScopePlace(o.v);
                           }}
                         >
                           {t(o.label)}

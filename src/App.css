@@ -621,6 +621,9 @@ html.preview-root #root {
 
 /* ---------- source row ---------- */
 
+/* the tabs (where to search) carry their icon; the scopes or the sort (what
+   to search) sit with them as one grey control while both fit on the row,
+   and under the search box otherwise (#10). The row never wraps. */
 .source-row {
   display: flex;
   align-items: center;
@@ -628,10 +631,76 @@ html.preview-root #root {
   padding: 10px 16px 0;
 }
 
+.tab-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.source.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+.source.tab:hover {
+  color: var(--text);
+}
+.source.tab.active {
+  color: var(--accent);
+}
+.source.tab .tab-icon {
+  width: 13px;
+  height: 13px;
+}
+
 .sort-group {
   margin-left: auto;
   display: flex;
-  gap: 2px;
+  flex: none;
+}
+.sort-group.row {
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--border);
+}
+.sort-group.row .source {
+  padding: 1px 8px;
+  border: none;
+  border-radius: 5px;
+}
+.sort-group .source.active {
+  color: var(--text);
+  background: var(--border-strong);
+}
+/* a copy of the row's control, never seen: its width says whether it fits */
+.sort-group.measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* under the search box, lined up with the query text (16 + 16 + 10) */
+.sort-group.under {
+  margin: 0;
+  gap: 14px;
+  padding: 0 16px 8px 42px;
+}
+.sort-group.under .source {
+  padding: 1px 0 3px;
+  border: none;
+  border-bottom: 1.5px solid transparent;
+  border-radius: 0;
+}
+.sort-group.under .source.active {
+  background: none;
+  border-bottom-color: var(--accent);
 }
 
 .source {
@@ -643,6 +712,7 @@ html.preview-root #root {
   font-size: 11px;
   color: var(--text-faint);
   cursor: pointer;
+  white-space: nowrap; /* a label never breaks into a column */
 }
 
 .source:hover {
@@ -655,13 +725,7 @@ html.preview-root #root {
   background: var(--accent-soft);
 }
 
-/* icons on the tabs and scopes (#10): line icons in the text colour, so the
-   active one takes the theme's accent with its label */
-.source:has(> .tab-icon) {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
+/* line icons (#10): the tabs, the faint mark behind the head, the bin hint */
 .tab-icon {
   width: 12px;
   height: 12px;
@@ -682,8 +746,9 @@ span.tab-icon > svg {
   height: 100%;
 }
 
-/* the tab row and the search box; the current tab's mark sits faint behind
-   them, cut off at the bottom of the box so it never reaches the results */
+/* the tab row and the search box; the current tab's mark (in Local, the
+   scope's) sits faint behind the search box, clear of the buttons on the
+   right, cut off at the bottom of the head so it never reaches the results */
 .head {
   position: relative;
   isolation: isolate;
@@ -694,18 +759,20 @@ span.tab-icon > svg {
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
+  /* the head is shorter while typing (no tip): the icon fades out where the
+     head ends instead of being cut off flat */
+  -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent);
+  mask-image: linear-gradient(to bottom, #000 75%, transparent);
 }
 .source-mark {
   position: absolute;
-  top: 6px;
-  right: 22px;
-  width: 92px;
-  height: 92px;
+  top: 30px;
+  right: 150px;
+  width: 66px;
+  height: 66px;
   color: var(--accent);
   stroke-width: 1.4;
-  opacity: 0.2;
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 92%);
-  mask-image: linear-gradient(to bottom, #000 55%, transparent 92%);
+  opacity: 0.14;
   animation: mark-in 0.22s ease-out;
 }
 @keyframes mark-in {
@@ -1173,6 +1240,7 @@ input.query:active {
 .settings-mode .source-row,
 .settings-mode .input-row,
 .settings-mode .source-mark-band,
+.settings-mode .sort-group,
 .settings-mode .index-hint,
 .settings-mode .collapse-bar,
 .settings-mode .results,

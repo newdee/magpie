@@ -211,9 +211,14 @@ const ZH: Record<string, string> = {
   "Don't show this again": "不再提醒这条",
   "Store app": "商店应用",
   "Date in the search box": "搜索框里显示日期",
-  "Tab icons": "标签页图标",
-  "An icon on each tab and scope, and the current tab's mark, faint, behind the search box.":
-    "每个标签页和范围前加图标，搜索框后面淡淡地显示当前标签页的图标。",
+  "Background icon": "背景图标",
+  "Scope position": "范围的位置",
+  "In the tab row, the scopes move under the search box when the window is too narrow for both.":
+    "放在标签页一行时，窗口太窄放不下，范围会移到搜索框下面。",
+  "In the tab row": "标签页一行",
+  "Under the search box": "搜索框下面",
+  "The current tab's icon, faint, behind the search box; in Local Files, the scope's.":
+    "搜索框后面淡淡地显示当前标签页的图标；在本地文件里显示当前范围的图标。",
   Pinned: "置顶",
   "Pinned folders": "置顶文件夹",
   "Up to {n} folders at the top of the empty box, in this order; Enter opens one. They need not be indexed.":

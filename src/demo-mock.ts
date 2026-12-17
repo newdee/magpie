@@ -404,7 +404,7 @@ mockIPC((cmd, args) => {
     // screen at that moment, for a test to read
     case "palette_painted": {
       const w = window as unknown as { __demoPainted?: { seq: unknown; tab: number }[] };
-      const tab = [...document.querySelectorAll(".source-row > button.source")].findIndex((b) =>
+      const tab = [...document.querySelectorAll(".tab-group > button.source")].findIndex((b) =>
         b.classList.contains("active"),
       );
       (w.__demoPainted ??= []).push({ seq: (args as { seq?: unknown })?.seq, tab });

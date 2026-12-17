@@ -136,22 +136,44 @@ export function setTodayLineEnabled(on: boolean): void {
   }
 }
 
-// ---------- icons on the tabs and scopes, and the tab's mark (#10) ----------
+// ---------- the faint icon behind the head, and where the scopes sit (#10) ----------
 
-export const TAB_ICONS_KEY = "magpie.tabicons";
+/** The key predates the background icon: it once turned the tab icons off. */
+export const BG_ICON_KEY = "magpie.tabicons";
 
 /** On unless turned off. */
-export function tabIconsEnabled(): boolean {
+export function bgIconEnabled(): boolean {
   try {
-    return localStorage.getItem(TAB_ICONS_KEY) !== "0";
+    return localStorage.getItem(BG_ICON_KEY) !== "0";
   } catch {
     return true;
   }
 }
 
-export function setTabIconsEnabled(on: boolean): void {
+export function setBgIconEnabled(on: boolean): void {
   try {
-    localStorage.setItem(TAB_ICONS_KEY, on ? "1" : "0");
+    localStorage.setItem(BG_ICON_KEY, on ? "1" : "0");
+  } catch {
+    /* the choice just won't persist */
+  }
+}
+
+/** "row": the scopes share the tab row, and go under the search box when
+ *  the row is too narrow for both; "under": always under the search box. */
+export type ScopePlace = "row" | "under";
+export const SCOPE_PLACE_KEY = "magpie.scopeplace";
+
+export function scopePlace(): ScopePlace {
+  try {
+    return localStorage.getItem(SCOPE_PLACE_KEY) === "under" ? "under" : "row";
+  } catch {
+    return "row";
+  }
+}
+
+export function setScopePlace(place: ScopePlace): void {
+  try {
+    localStorage.setItem(SCOPE_PLACE_KEY, place);
   } catch {
     /* the choice just won't persist */
   }
