@@ -636,9 +636,14 @@ pub(crate) fn spawn_local_index(app: AppHandle) {
     }
 }
 
-/// Scan (full or scoped), then embed whatever the scan left pending. One
+/// Scan (full or scoped), then hand the vectors to the embed worker. One
 /// pass at a time: returns false when one is already running, so a caller
 /// with changes to report can queue them for later.
+///
+/// The pass used to embed too, and held the index for as long as that took:
+/// 43 hours for a first index of 3 GB of text. Every change the watcher saw
+/// meanwhile was turned away (and logged) each second, and none reached the
+/// index. A scan takes seconds; the worker embeds behind it.
 pub(crate) fn start_local_index(app: AppHandle, scope: Scope) -> bool {
     let state = app.state::<AppState>();
     if state.local_indexing.swap(true, Ordering::SeqCst) {
@@ -646,13 +651,10 @@ pub(crate) fn start_local_index(app: AppHandle, scope: Scope) -> bool {
     }
     let running = state.local_indexing.clone();
     let full = matches!(scope, Scope::All);
-    let embedder = state.embedder.clone();
-    let siglip = state.siglip.clone();
     let db_path = state.db_path.clone();
     let store = state.store.clone();
     tauri::async_runtime::spawn(async move {
         let app2 = app.clone();
-        let store_path = db_path.clone();
         let outcome = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
             let conn = db::open(&db_path)?;
             let scan_app = app2.clone();
@@ -663,40 +665,19 @@ pub(crate) fn start_local_index(app: AppHandle, scope: Scope) -> bool {
                 Scope::All => files::index_folders(&conn, progress)?,
                 Scope::Paths(paths) => files::index_changed(&conn, paths, progress)?,
             };
-            // the scan may have brought the first images or videos in: start
-            // the image model now; its own catch-up embeds the images
-            ensure_image_model(&app2);
-            // a background pass holding the model (the first launch's history
-            // catch-up, a stars sync) hands it over at its next batch
-            use magpie_core::threads::Model;
-            let embedded = match lock_model(&embedder, Model::Text).as_mut() {
-                Some(e) => files::embed_pending_files(&conn, e, |done, total| {
-                    let _ = app2.emit(
-                        "local-progress",
-                        json!({ "stage": "embed", "done": done, "total": total }),
-                    );
-                })?,
-                None => 0,
-            };
-            let images = match lock_model(&siglip, Model::Image).as_mut() {
-                Some(s) => files::embed_pending_images(&conn, s, |done, total| {
-                    let _ = app2.emit(
-                        "local-progress",
-                        json!({ "stage": "embed-images", "done": done, "total": total }),
-                    );
-                })?,
-                None => 0, // siglip not ready; catch-up runs after its init
-            };
-            Ok(json!({ "report": report, "embedded": embedded, "images": images }))
+            // files the scan removed take their vectors with them: out of
+            // the store now, not after the embed worker's next batch
+            refresh_store(&db_path, &store, false);
+            Ok(json!({ "report": report }))
         })
         .await;
-        reload_store(&store_path, &store);
         running.store(false, Ordering::SeqCst);
         match outcome {
             Ok(Ok(v)) => {
                 // the pass may have brought the first images or videos in;
                 // the model's own catch-up then embeds them
                 ensure_image_model(&app);
+                spawn_file_embed(app.clone());
                 if full {
                     // a share that was offline when the watcher started is
                     // watched once a full walk finds it back
@@ -716,6 +697,80 @@ pub(crate) fn start_local_index(app: AppHandle, scope: Scope) -> bool {
         }
     });
     true
+}
+
+/// Embed what the scans left: text files (from the embed queue), then
+/// images. In the background, one worker at a time; a call while it runs
+/// makes it go round once more. The store takes each batch as it is
+/// written, so new files turn up in meaning searches as they are embedded
+/// (before, only when the whole pass was done). Gives the model to any pass
+/// that waits for it (`threads::want`) and takes it back after.
+pub(crate) fn spawn_file_embed(app: AppHandle) {
+    let state = app.state::<AppState>();
+    state.file_embed_again.store(true, Ordering::SeqCst);
+    if state.file_embedding.swap(true, Ordering::SeqCst) {
+        return; // the running worker sees `again` and goes round once more
+    }
+    let running = state.file_embedding.clone();
+    let again = state.file_embed_again.clone();
+    tauri::async_runtime::spawn_blocking(move || loop {
+        again.store(false, Ordering::SeqCst);
+        match embed_files_round(&app) {
+            // only a round that showed progress closes it; an idle round
+            // after every watcher pass would refresh the results again
+            Ok((v, shown)) => {
+                if shown {
+                    let _ = app.emit("local-done", v);
+                }
+            }
+            Err(e) => {
+                log::warn!("file embedding failed: {e:#}");
+                let _ = app.emit("local-error", e.to_string());
+            }
+        }
+        if again.load(Ordering::SeqCst) {
+            continue;
+        }
+        running.store(false, Ordering::SeqCst);
+        // a call that came between the check and the store saw the worker
+        // running and left: take its turn here
+        if !again.load(Ordering::SeqCst) || running.swap(true, Ordering::SeqCst) {
+            break;
+        }
+    });
+}
+
+/// One round of [`spawn_file_embed`]. Blocking. Also says whether it showed
+/// any progress.
+fn embed_files_round(app: &AppHandle) -> Result<(serde_json::Value, bool)> {
+    use magpie_core::threads::Model;
+    let state = app.state::<AppState>();
+    let (db_path, store) = (state.db_path.clone(), state.store.clone());
+    let conn = db::open(&db_path)?;
+    let shown = std::cell::Cell::new(false);
+    let show = |stage: &str, done: usize, total: usize| {
+        if total > 0 {
+            shown.set(true);
+            let _ = app.emit("local-progress", json!({ "stage": stage, "done": done, "total": total }));
+        }
+    };
+    let embedded = run_yielding(Model::Text, || {
+        let mut guard = state.embedder.lock().unwrap();
+        let Some(e) = guard.as_mut() else { return Ok(0) }; // the model's catch-up calls again
+        files::embed_pending_files(
+            &conn,
+            e,
+            |done, total| show("embed", done, total),
+            || refresh_store(&db_path, &store, false),
+        )
+    })?;
+    let images = run_yielding(Model::Image, || {
+        let mut guard = state.siglip.lock().unwrap();
+        let Some(s) = guard.as_mut() else { return Ok(0) }; // its catch-up runs after its init
+        files::embed_pending_images(&conn, s, |done, total| show("embed-images", done, total))
+    })?;
+    refresh_store(&db_path, &store, false);
+    Ok((json!({ "embedded": embedded, "images": images }), shown.get()))
 }
 
 // ---------- sync orchestration ----------

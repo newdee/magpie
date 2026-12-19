@@ -962,122 +962,191 @@ pub fn chunk_text(content: &str) -> Vec<String> {
 
 // ---------- embeddings ----------
 
-pub fn file_chunk_hashes(conn: &Connection) -> Result<HashMap<i64, String>> {
-    // every chunk of a file carries the same per-file hash
-    let mut stmt = conn.prepare("SELECT DISTINCT file_id, doc_hash FROM file_chunks")?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
-    Ok(rows)
+/// Files an embed pass takes from the queue at a time; the resident store
+/// is brought up to date after each batch (see `batch_done`).
+const QUEUE_BATCH: usize = 32;
+
+/// Model failures on consecutive files that end a pass: one file the model
+/// cannot take is skipped (and tried again by the next pass) instead of
+/// holding up every file after it; a model that fails on all of them stops.
+const FAILURES_IN_A_ROW: usize = 3;
+
+/// A passage embedder: texts in, one vector each out.
+pub type EmbedPassages<'a> = dyn FnMut(&[String]) -> Result<Vec<Vec<f32>>> + 'a;
+
+/// Files waiting in the embed queue (see `db::file_upkeep`).
+pub fn embed_queue_len(conn: &Connection) -> Result<usize> {
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM embed_queue", [], |r| r.get(0))?;
+    Ok(n as usize)
 }
 
-/// Embed every file whose content changed, one vector per chunk. Blocking;
-/// run via spawn_blocking. Returns the number of files (re-)embedded.
+/// Embed the files in the embed queue, one vector per chunk. Blocking; run
+/// via spawn_blocking. Returns the number of files (re-)embedded.
 pub fn embed_pending_files(
     conn: &Connection,
     embedder: &mut Embedder,
-    mut progress: impl FnMut(usize, usize),
+    progress: impl FnMut(usize, usize),
+    batch_done: impl FnMut(),
 ) -> Result<usize> {
-    let hashes = file_chunk_hashes(conn)?;
-    // images (content NULL) live in the SigLIP space, not here
-    let pending: Vec<(i64, String, Vec<String>)> = {
-        let mut stmt = conn
-            .prepare("SELECT id, name, path, content FROM files WHERE content IS NOT NULL")?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .filter_map(|(id, name, path, content)| {
-                let hash = embed::doc_hash(&format!("{name}\n{path}\n{content}"));
-                if hashes.get(&id) == Some(&hash) {
-                    None
-                } else {
-                    let mut chunks = chunk_text(&content);
-                    if chunks.is_empty() {
-                        chunks.push(String::new()); // name+path still embeds
-                    }
-                    let docs: Vec<String> = chunks
-                        .iter()
-                        .map(|c| format!("{name}\n{path}\n{c}"))
-                        .collect();
-                    Some((id, hash, docs))
-                }
-            })
-            .collect()
-    };
-
-    let total = pending.len();
-    let mut done = 0usize;
-    progress(0, total);
-    for (id, hash, docs) in &pending {
-        // a reload wants the model: end here, its catch-up pass resumes at
-        // this file. Checked per batch, not per file, because one file can
-        // be thousands of chunks (the size cap goes up to unlimited).
-        let stop = || crate::threads::stopping(crate::threads::Model::Text);
-        if stop() {
-            break;
-        }
-        let mut vecs = Vec::with_capacity(docs.len());
-        for batch in docs.chunks(EMBED_BATCH) {
-            if stop() {
-                break;
-            }
-            vecs.extend(embedder.embed_passages(batch)?);
-        }
-        if vecs.len() < docs.len() {
-            break; // stopped mid-file: nothing written, the file stays pending
-        }
-        // one transaction per file: a crash mid-write must never leave a file
-        // with the new hash but only some of its chunks (it would never heal)
-        let tx = crate::db::write_tx(conn)?;
-        tx.execute("DELETE FROM file_chunks WHERE file_id = ?1", [id])?;
-        for (idx, vec) in vecs.iter().enumerate() {
-            let bytes: Vec<u8> = vec.iter().flat_map(|f| f.to_le_bytes()).collect();
-            tx.execute(
-                "INSERT INTO file_chunks(file_id, chunk_idx, doc_hash, dim, vec)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, idx as i64, hash, vec.len() as i64, bytes],
-            )?;
-        }
-        tx.commit()?;
-        done += 1;
-        if done.is_multiple_of(4) || done == total {
-            progress(done, total);
-        }
-    }
-    // drop chunks for deleted files
-    conn.execute(
-        "DELETE FROM file_chunks WHERE file_id NOT IN (SELECT id FROM files)",
-        [],
-    )?;
-    Ok(done)
+    embed_pending_files_with(conn, &mut |docs| embedder.embed_passages(docs), progress, batch_done)
 }
 
-/// All chunk vectors as (file_id, vec); file_id repeats across its chunks.
-pub fn all_file_chunk_embeddings(conn: &Connection) -> Result<Vec<(i64, Vec<f32>)>> {
-    let mut stmt = conn.prepare("SELECT file_id, dim, vec FROM file_chunks")?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as usize, r.get::<_, Vec<u8>>(2)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut out = Vec::with_capacity(rows.len());
-    for (id, dim, bytes) in rows {
-        if bytes.len() != dim * 4 {
-            continue;
+/// [`embed_pending_files`] with any passage embedder (tests and benches
+/// pass their own). Memory stays at one file's text and vectors, whatever
+/// the size of the index.
+///
+/// The queue is walked once, in file id order. A file whose text changes
+/// while it is being embedded keeps its row (its `ver` moved), and the scan
+/// that changed it starts the next pass. `progress` gets (files taken from
+/// the queue, files in it at the start); `batch_done` runs after every
+/// [`QUEUE_BATCH`] files. A file the model fails on stays queued and the
+/// pass goes on; [`FAILURES_IN_A_ROW`] in a row end it with the error.
+pub fn embed_pending_files_with(
+    conn: &Connection,
+    embed: &mut EmbedPassages<'_>,
+    mut progress: impl FnMut(usize, usize),
+    mut batch_done: impl FnMut(),
+) -> Result<usize> {
+    // a reload wants the model, or another pass waits for it: end here, its
+    // catch-up pass resumes at this file. Checked per batch of passages, not
+    // per file, because one file can be thousands of chunks (the size cap
+    // goes up to unlimited).
+    let stop = || crate::threads::stopping(crate::threads::Model::Text);
+    let total = embed_queue_len(conn)?;
+    progress(0, total);
+    let (mut taken, mut embedded, mut failed) = (0usize, 0usize, 0usize);
+    let mut after = i64::MIN;
+    loop {
+        let batch: Vec<(i64, i64)> = conn
+            .prepare_cached("SELECT file_id, ver FROM embed_queue WHERE file_id > ?1 ORDER BY file_id LIMIT ?2")?
+            .query_map(params![after, QUEUE_BATCH as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let Some(&(last, _)) = batch.last() else { break };
+        after = last;
+        for (id, ver) in batch {
+            if stop() {
+                batch_done();
+                return Ok(embedded);
+            }
+            match embed_one_file(conn, id, ver, embed, &stop)? {
+                Embedded::Stopped => {
+                    batch_done();
+                    return Ok(embedded);
+                }
+                Embedded::Failed(e) => {
+                    failed += 1;
+                    if failed >= FAILURES_IN_A_ROW {
+                        batch_done();
+                        return Err(e);
+                    }
+                    log::warn!("{e:#}; left queued for the next pass");
+                }
+                Embedded::Written => {
+                    embedded += 1;
+                    failed = 0;
+                }
+                Embedded::Nothing => failed = 0,
+            }
+            taken += 1;
+            if taken.is_multiple_of(4) || taken == total {
+                // files queued behind the walk meanwhile can take it past
+                progress(taken, total.max(taken));
+            }
         }
-        let (chunks, _) = bytes.as_chunks::<4>();
-        let vec: Vec<f32> = chunks.iter().map(|c| f32::from_le_bytes(*c)).collect();
-        out.push((id, vec));
+        batch_done();
     }
-    Ok(out)
+    Ok(embedded)
+}
+
+enum Embedded {
+    /// New vectors stored.
+    Written,
+    /// Taken off the queue with no model run: its vectors already match its
+    /// text, it has no text any more (its vectors go), or it is gone.
+    Nothing,
+    /// Stopped before its vectors were complete: nothing stored, still queued.
+    Stopped,
+    /// The model failed on its text: nothing stored, still queued.
+    Failed(anyhow::Error),
+}
+
+/// One queued file: compare, embed, store. The row leaves the queue in the
+/// same transaction that stores the vectors, and only at the `ver` that was
+/// read, so a newer text is never marked done by an older one's vectors.
+fn embed_one_file(
+    conn: &Connection,
+    id: i64,
+    ver: i64,
+    embed: &mut EmbedPassages<'_>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Embedded> {
+    let dequeue = "DELETE FROM embed_queue WHERE file_id = ?1 AND ver = ?2";
+    let row: Option<(String, String, Option<String>)> = conn
+        .prepare_cached("SELECT name, path, content FROM files WHERE id = ?1")?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    let Some((name, path, content)) = row else {
+        conn.execute(dequeue, params![id, ver])?; // the delete cascades; harmless
+        return Ok(Embedded::Nothing);
+    };
+    // images (content NULL) live in the SigLIP space, not here; a file whose
+    // text went away (now over the size cap, say) loses its old vectors
+    let Some(content) = content else {
+        let tx = crate::db::write_tx(conn)?;
+        if tx.execute(dequeue, params![id, ver])? == 1 {
+            tx.execute("DELETE FROM file_chunks WHERE file_id = ?1", [id])?;
+        }
+        tx.commit()?;
+        return Ok(Embedded::Nothing);
+    };
+    // of the text, not of how it is cut: a change to `chunk_text` must queue
+    // every file again (a migration), or only files edited later get it
+    let hash = embed::doc_hash(&format!("{name}\n{path}\n{content}"));
+    // every chunk of a file carries the same per-file hash
+    let stored: Option<String> = conn
+        .prepare_cached("SELECT doc_hash FROM file_chunks WHERE file_id = ?1 LIMIT 1")?
+        .query_row([id], |r| r.get(0))
+        .optional()?;
+    if stored.as_deref() == Some(hash.as_str()) {
+        conn.execute(dequeue, params![id, ver])?;
+        return Ok(Embedded::Nothing);
+    }
+    let mut chunks = chunk_text(&content);
+    drop(content);
+    if chunks.is_empty() {
+        chunks.push(String::new()); // name+path still embeds
+    }
+    let docs: Vec<String> = chunks.iter().map(|c| format!("{name}\n{path}\n{c}")).collect();
+    drop(chunks);
+    let mut vecs = Vec::with_capacity(docs.len());
+    for batch in docs.chunks(EMBED_BATCH) {
+        if stop() {
+            return Ok(Embedded::Stopped);
+        }
+        match embed(batch) {
+            Ok(v) => vecs.extend(v),
+            Err(e) => return Ok(Embedded::Failed(e.context(format!("embedding {path}")))),
+        }
+    }
+    // one transaction per file: a crash mid-write must never leave a file
+    // with the new hash but only some of its chunks (it would never heal)
+    let tx = crate::db::write_tx(conn)?;
+    if tx.execute(dequeue, params![id, ver])? == 0 {
+        // changed or removed while it was embedded: the newer text stays queued
+        return Ok(Embedded::Nothing);
+    }
+    tx.execute("DELETE FROM file_chunks WHERE file_id = ?1", [id])?;
+    {
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO file_chunks(file_id, chunk_idx, doc_hash, dim, vec) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (idx, vec) in vecs.iter().enumerate() {
+            let bytes: Vec<u8> = vec.iter().flat_map(|f| f.to_le_bytes()).collect();
+            insert.execute(params![id, idx as i64, hash, vec.len() as i64, bytes])?;
+        }
+    }
+    tx.commit()?;
+    Ok(Embedded::Written)
 }
 
 // ---------- image embeddings (SigLIP space) ----------

@@ -218,10 +218,11 @@ pub(crate) async fn run_sync(
         let progress_app = app.clone();
         tokio::task::spawn_blocking(move || -> Result<usize> {
             let conn = db::open(&db_path)?;
-            // a first sync embeds thousands of READMEs: rounds, so a local
-            // index pass waiting for the model gets it in between
+            // a first sync embeds thousands of READMEs: rounds, so a pass
+            // waiting for the model gets it in between; and the file embed
+            // worker, hours long on a big first index, hands it over here
             run_yielding(magpie_core::threads::Model::Text, || {
-                let mut guard = embedder.lock().unwrap();
+                let mut guard = lock_model(&embedder, magpie_core::threads::Model::Text);
                 match guard.as_mut() {
                     Some(e) => sync::embed_pending(&conn, e, |p| {
                         let _ = progress_app.emit("sync-progress", &p);

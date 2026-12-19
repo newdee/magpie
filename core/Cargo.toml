@@ -63,6 +63,9 @@ tyme4rs = "1.5"
 url = "2.5"
 # GBK entry names in zips (files.rs); already in the tree via reqwest and lopdf
 encoding_rs = "0.8"
+# the vector scan over every file chunk, split across cores (search.rs);
+# already in the tree via fastembed and tokenizers
+rayon = "1.12"
 
 # runs on the main thread from its own main(): AppKit requires it on macOS
 [[test]]

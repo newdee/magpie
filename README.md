@@ -405,7 +405,7 @@ On Linux, run `scripts/fetch-onnxruntime.sh` once to put Microsoft's ONNX Runtim
 | `src-tauri/` | Tauri shell: commands, tray, global shortcuts, window, clipboard monitoring, updates. |
 | `src/` | The React interface. |
 
-Vectors are L2-normalized `f32` BLOBs in SQLite. Search takes dot products over all vectors in memory: full recall, under 15 ms at tens of thousands of chunks. A much larger corpus could use `sqlite-vec` on the same database file.
+Vectors are L2-normalized `f32` BLOBs in SQLite. Search takes dot products over all vectors in memory: full recall, split across CPU cores: 10 ms at 137,000 chunks, 94 ms at two million. Each file's vectors sit together, so a changed file replaces only its own; the store loads in the background after launch. A much larger corpus could use `sqlite-vec` on the same database file.
 
 ## Roadmap
 

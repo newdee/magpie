@@ -3753,6 +3753,7 @@ dependencies = [
  "pinyin",
  "plist",
  "qrcode",
+ "rayon",
  "regex",
  "reqwest 0.13.4",
  "rqrr",

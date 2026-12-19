@@ -34,7 +34,9 @@ fn every_pass_survives_an_index_with_no_folders_left() {
     let store = VectorStore::load(&conn).unwrap();
     assert!(store.file_chunks.is_empty() && store.images.is_empty());
     assert!(files::list_folders(&conn).unwrap().is_empty());
-    assert!(files::file_chunk_hashes(&conn).unwrap().is_empty());
+    assert_eq!(files::embed_queue_len(&conn).unwrap(), 0, "the queue rows go with the files");
+    let mut dummy = |docs: &[String]| Ok(docs.iter().map(|_| vec![1.0f32]).collect());
+    assert_eq!(files::embed_pending_files_with(&conn, &mut dummy, |_, _| {}, || {}).unwrap(), 0);
     assert!(files::image_embedding_hashes(&conn).unwrap().is_empty());
 
     // and adding a folder back works as on day one

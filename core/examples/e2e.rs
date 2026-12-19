@@ -61,7 +61,7 @@ fn main() -> anyhow::Result<()> {
     println!("model ready in {:?}", t.elapsed());
 
     let t = std::time::Instant::now();
-    let n = magpie_core::files::embed_pending_files(&conn, &mut embedder, |_, _| {})?;
+    let n = magpie_core::files::embed_pending_files(&conn, &mut embedder, |_, _| {}, || {})?;
     println!("embedded {} files in {:?}", n, t.elapsed());
     assert!(n >= 7);
     let store = magpie_core::search::VectorStore::load(&conn)?;
