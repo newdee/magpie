@@ -219,7 +219,7 @@ impl Ocr {
         threads: usize,
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
-        crate::onnx::ensure_runtime()?;
+        let env = crate::onnx::environment()?;
         if model_id == "rivok-hebrew" {
             let dir = cache_dir.join(RIVOK_DIR);
             let det = verified_rivok_file(&dir, RIVOK_DET)?;
@@ -227,8 +227,8 @@ impl Ocr {
             let dict = verified_rivok_file(&dir, RIVOK_DICT)?;
             progress("loading".into());
             return Ok(Self {
-                det: load_session(&det, threads)?,
-                rec: load_session(&rec, threads)?,
+                det: load_session(&env, &det, threads)?,
+                rec: load_session(&env, &rec, threads)?,
                 charset: file_charset(&dict)?,
                 word_boxes: true,
             });
@@ -256,8 +256,8 @@ impl Ocr {
             fetch(dict, progress)?;
         }
         progress("loading".into());
-        let det = load_session(&manual.join(spec.det.local), threads)?;
-        let rec = load_session(&manual.join(spec.rec.local), threads)?;
+        let det = load_session(&env, &manual.join(spec.det.local), threads)?;
+        let rec = load_session(&env, &manual.join(spec.rec.local), threads)?;
         let charset = match &spec.dict {
             Some(dict) => file_charset(&manual.join(dict.local))?,
             None => rec_charset(&rec)?,
@@ -451,12 +451,8 @@ impl Ocr {
     }
 }
 
-fn load_session(path: &Path, threads: usize) -> Result<Session> {
-    Session::builder()?
-        .with_intra_threads(threads)
-        .map_err(|e| anyhow!("intra threads: {e}"))?
-        .with_execution_providers([crate::threads::cpu_provider()])
-        .map_err(|e| anyhow!("cpu provider: {e}"))?
+fn load_session(env: &ort::environment::Environment, path: &Path, threads: usize) -> Result<Session> {
+    crate::threads::session_builder(env, threads)?
         .commit_from_file(path)
         .with_context(|| format!("load OCR model {}", path.display()))
 }

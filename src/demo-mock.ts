@@ -5,8 +5,8 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 // the version the fixture reports comes from the manifest, not a literal: a
-// hardcoded one goes stale on the next release and the settings screenshot on
-// the feature site keeps showing the old number
+// hardcoded one goes stale on the next release and the footer of every
+// screenshot keeps showing the old number
 import pkg from "../package.json";
 
 // stub the Tauri window/webview singletons so getCurrentWindow()/
@@ -19,10 +19,13 @@ if (internals && typeof internals.invoke !== "function") {
 }
 
 // screenshot backdrop: float the palette over a wallpaper-ish gradient so the
-// frosted panel reads the way it does on a real desktop
+// frosted panel reads the way it does on a real desktop. Warm black with a
+// cinnabar corner, the brand's colours. The promo film draws the same
+// gradient behind its textures (magpie-promo theme.ts WALLPAPER; its
+// magpie-capture.mjs refuses to run when the two differ).
 const style = document.createElement("style");
 style.textContent = `
-  body { background: linear-gradient(135deg, #1b2735 0%, #090a0f 55%, #2c1b35 100%); min-height: 100vh; }
+  body { background: linear-gradient(135deg, #24201d 0%, #0a0a09 55%, #301816 100%); min-height: 100vh; }
   #root { max-width: 740px; margin: 42px auto; }
 `;
 document.head.appendChild(style);
@@ -401,7 +404,7 @@ mockIPC((cmd, args) => {
     // screen at that moment, for a test to read
     case "palette_painted": {
       const w = window as unknown as { __demoPainted?: { seq: unknown; tab: number }[] };
-      const tab = [...document.querySelectorAll(".source-row > button.source")].findIndex((b) =>
+      const tab = [...document.querySelectorAll(".tab-group > button.source")].findIndex((b) =>
         b.classList.contains("active"),
       );
       (w.__demoPainted ??= []).push({ seq: (args as { seq?: unknown })?.seq, tab });
@@ -985,6 +988,34 @@ mockIPC((cmd, args) => {
     case "open_in_editor":
     case "trash_path":
       return "";
+    // the bin scope: a few deleted things, matched by name or origin
+    case "search_bin":
+    case "bin_count": {
+      const now = Math.floor(Date.now() / 1000);
+      const bin = [
+        { id: "b1", name: "报价单-2026Q4.xlsx", original_dir: "C:\\Users\\demo\\Documents\\工作", deleted: now - 3600, size: 48213, is_dir: false, ext: "xlsx" },
+        { id: "b2", name: "vector-search-notes.md", original_dir: "C:\\Users\\demo\\Notes", deleted: now - 86400 * 2, size: 2210, is_dir: false, ext: "md" },
+        { id: "b3", name: "旅行照片", original_dir: "D:\\Photos\\2025", deleted: now - 86400 * 9, size: null, is_dir: true, ext: null },
+        { id: "b4", name: "report-draft.docx", original_dir: null, deleted: now - 86400 * 30, size: 91822, is_dir: false, ext: "docx" },
+      ];
+      const ql = q.trim().toLowerCase();
+      const hit = bin.filter((b) => !ql || `${b.original_dir ?? ""} ${b.name}`.toLowerCase().includes(ql));
+      // macOS without Full Disk Access, for the card (set by the UI checks)
+      if (localStorage.getItem("demo.binNoAccess") === "1") {
+        return cmd === "bin_count" ? 0 : { no_access: true, hits: [] };
+      }
+      if (cmd === "bin_count") return ql ? hit.length : 0;
+      return { no_access: false, hits: hit.map((b) => ({ ...b, kind: "bin" })) };
+    }
+    case "restore_bin":
+      return { dry_run: "dry run: restore" };
+    case "purge_bin":
+      return "dry run: purge";
+    case "preview_bin":
+      return { kind: "text", text: "（演示）回收站里的文件内容", clipped_head: false, clipped_tail: false };
+    case "open_bin":
+    case "open_full_disk_access_settings":
+      return null;
     case "web_sources":
       return [
         { browser: "chrome", bookmarks: 86, history: 1204 },

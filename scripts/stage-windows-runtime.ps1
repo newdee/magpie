@@ -4,15 +4,15 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $stage = Join-Path $repo 'src-tauri/lib/windows-x64'
 if (!$Package) {
-    $Package = Join-Path ([IO.Path]::GetTempPath()) 'microsoft.ml.onnxruntime.1.28.0.nupkg'
+    $Package = Join-Path ([IO.Path]::GetTempPath()) 'microsoft.ml.onnxruntime.1.31.0.nupkg'
     if (!(Test-Path -LiteralPath $Package)) {
-        Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.28.0/microsoft.ml.onnxruntime.1.28.0.nupkg' -OutFile $Package
+        Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.0/microsoft.ml.onnxruntime.1.31.0.nupkg' -OutFile $Package
     }
 }
-if ((Get-FileHash -LiteralPath $Package).Hash -ne '769D1D3EA8AB6CD69F737C9DD4D4462AA4AD0CCFA106EAF506EFC40D7BEAD5DB') {
+if ((Get-FileHash -Algorithm SHA512 -LiteralPath $Package).Hash -ne '27B6AB4E7FBB9EB59D67E3C5D9297D68D5B5FC16B90C2B75CB0677AF99772CAAB38F7C3CA02EC297FB9A806DD7A758AFB98258400312B9EC3479FFFBE1FED70B') {
     throw 'Unexpected Microsoft ONNX Runtime package hash'
 }
-dotnet nuget verify --all --certificate-fingerprint 566A31882BE208BE4422F7CFD66ED09F5D4524A5994F50CCC8B05EC0528C1353 $Package | Out-Host
+dotnet nuget verify --all --certificate-fingerprint 9A1B131BEE0605433056A4EA3815478A8E177961A968C6C0027C1093D1FEB630 $Package | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'ONNX Runtime signature verification failed' }
 
 New-Item -ItemType Directory -Path $stage -Force | Out-Null

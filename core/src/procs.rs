@@ -299,7 +299,14 @@ mod tests {
         #[cfg(not(windows))]
         let (src, name, args) = ("/bin/sleep", "mgprobesleep", vec!["60"]);
         let exe = dir.join(name);
+        #[cfg(windows)]
         std::fs::copy(src, &exe).unwrap();
+        // Not std::fs::copy: while it holds the new file open for writing, a
+        // child that another test thread forks inherits that descriptor until
+        // its own exec, and running the file then fails with ETXTBSY ("Text
+        // file busy"). cp keeps the descriptor in its own process.
+        #[cfg(not(windows))]
+        assert!(std::process::Command::new("cp").arg(src).arg(&exe).status().unwrap().success());
         let mut cmd = std::process::Command::new(&exe);
         cmd.args(args).stdout(std::process::Stdio::null());
         let child = cmd.spawn().unwrap();

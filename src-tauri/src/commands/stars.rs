@@ -73,6 +73,7 @@ pub(crate) async fn set_token(
         let conn = state.db.lock().await;
         db::meta_set(&conn, "token", token.trim()).map_err(err_str)?;
         db::meta_set(&conn, "username", &login).map_err(err_str)?;
+        db::set_token_rejected(&conn, false).map_err(err_str)?;
     }
     // first token → kick off initial sync immediately
     spawn_sync(app);
@@ -128,6 +129,21 @@ pub(crate) async fn rebuild_stars(app: AppHandle, state: State<'_, AppState>) ->
     Ok(())
 }
 
+/// The sync at launch: skipped while GitHub has turned the stored token
+/// down, so every start does not send the dead token again and raise the
+/// same error. Settings and the stars tab say the token needs replacing; a
+/// new token, or a sync the user starts, tries again.
+pub(crate) fn spawn_launch_sync(app: AppHandle) {
+    let rejected = {
+        let state = app.state::<AppState>();
+        db::open(&state.db_path).and_then(|c| db::token_rejected(&c))
+    };
+    match rejected {
+        Ok(true) => log::info!("star sync skipped at launch: GitHub rejected the token; waiting for a new one"),
+        _ => spawn_sync(app),
+    }
+}
+
 pub(crate) fn spawn_sync(app: AppHandle) {
     let state = app.state::<AppState>();
     if state.sync_running.swap(true, Ordering::SeqCst) {
@@ -144,6 +160,12 @@ pub(crate) fn spawn_sync(app: AppHandle) {
         match outcome {
             Ok(v) => {
                 let _ = app.emit("sync-done", v);
+            }
+            // a rejected token is shown from the status, worded for the
+            // user, rather than as the error text
+            Err(e) if magpie_core::github::is_token_rejected(&e) => {
+                log::warn!("star sync failed: {e:#}");
+                let _ = app.emit("sync-token-rejected", ());
             }
             Err(e) => {
                 log::warn!("star sync failed: {e:#}");
@@ -167,10 +189,29 @@ pub(crate) async fn run_sync(
     let client = GithubClient::new(&token)?;
 
     let progress_app = app.clone();
-    let report = sync::sync(&mut conn, &client, move |p| {
+    let synced = sync::sync(&mut conn, &client, move |p| {
         let _ = progress_app.emit("sync-progress", &p);
     })
-    .await?;
+    .await;
+    // the verdict belongs to the token this sync used: set_token_rejected_for
+    // records it only while that token is still the stored one. Noting it is
+    // secondary: a failure to note does not change the sync's own outcome.
+    let report = match synced {
+        Err(e) => {
+            if magpie_core::github::is_token_rejected(&e) {
+                if let Err(w) = db::set_token_rejected_for(&conn, &token, true) {
+                    log::warn!("could not note the rejected token: {w:#}");
+                }
+            }
+            return Err(e);
+        }
+        Ok(report) => {
+            if let Err(w) = db::set_token_rejected_for(&conn, &token, false) {
+                log::warn!("could not clear the rejected-token note: {w:#}");
+            }
+            report
+        }
+    };
     drop(conn);
 
     let embedded = {

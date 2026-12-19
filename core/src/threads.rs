@@ -30,6 +30,31 @@ pub fn cpu_provider() -> ort::ep::ExecutionProviderDispatch {
     ort::ep::CPU::default().with_arena_allocator(false).build()
 }
 
+/// Which execution providers ONNX Runtime may add on its own: none. `ort`
+/// sets `MaxEfficiency` on every new session, and on macOS that registers
+/// CoreML beside [`cpu_provider`]. CoreML then runs the model and keeps
+/// buffers for every input shape it meets: e5-small grew to a 15 GB
+/// footprint within eight batches of 16 passages on a Mac, where Windows
+/// (no CoreML) stays at 0.8 GB.
+pub const DEVICE_POLICY: ort::session::builder::AutoDevicePolicy =
+    ort::session::builder::AutoDevicePolicy::PreferCPU;
+
+/// A session builder on [`cpu_provider`] alone, `threads` intra-op threads:
+/// the one every ONNX session that is not fastembed's starts from (fastembed's
+/// get [`DEVICE_POLICY`] through its own options).
+pub fn session_builder(
+    env: &ort::environment::Environment,
+    threads: usize,
+) -> anyhow::Result<ort::session::builder::SessionBuilder> {
+    ort::session::Session::builder(env)?
+        .with_auto_device(DEVICE_POLICY)
+        .map_err(|e| anyhow::anyhow!("device policy: {e}"))?
+        .with_intra_threads(threads)
+        .map_err(|e| anyhow::anyhow!("intra threads: {e}"))?
+        .with_execution_providers([cpu_provider()])
+        .map_err(|e| anyhow::anyhow!("cpu provider: {e}"))
+}
+
 /// The model an embed pass drives. Each has its own stop flag, so reloading
 /// one never interrupts a pass on the other. (OCR has none: its passes take
 /// the engine per item, so a reload swaps it in between two items anyway.)

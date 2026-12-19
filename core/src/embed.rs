@@ -23,6 +23,14 @@ const E5_FILES: [(&str, &str); 5] = [
     ("tokenizer_config.json", "tokenizer_config.json"),
 ];
 
+/// Passages per model run. A run's working memory grows with the batch
+/// times the square of its longest passage (attention), and on macOS the
+/// allocator keeps what a run freed. Measured with examples/embed_mem (8x16
+/// passages per length, 4 threads): peak footprint on a Mac 2741 MB at 16,
+/// 1499 MB at 4; time per 16 long passages 1377 ms and 1416 ms there, 2903 ms
+/// and 3094 ms on Windows.
+const PASSAGE_BATCH: usize = 4;
+
 pub struct Embedder {
     model: TextEmbedding,
 }
@@ -36,13 +44,15 @@ impl Embedder {
     }
 
     fn new_hub(cache_dir: &Path, threads: usize) -> Result<Self> {
-        crate::onnx::ensure_runtime()?;
+        let env = crate::onnx::environment()?;
         let model = TextEmbedding::try_new(
             TextInitOptions::new(EmbeddingModel::MultilingualE5Small)
+                .with_environment(env)
                 .with_cache_dir(cache_dir.to_path_buf())
                 .with_show_download_progress(false)
                 .with_intra_threads(threads)
-                .with_execution_providers(vec![crate::threads::cpu_provider()]),
+                .with_execution_providers(vec![crate::threads::cpu_provider()])
+                .with_auto_device(crate::threads::DEVICE_POLICY),
         )?;
         Ok(Self { model })
     }
@@ -58,7 +68,7 @@ impl Embedder {
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
         // no runtime: say so, instead of downloading files it cannot load
-        crate::onnx::ensure_runtime()?;
+        crate::onnx::environment()?;
         let primary = match Self::new_hub(cache_dir, threads) {
             Ok(s) => return Ok(s),
             Err(e) => e,
@@ -73,7 +83,7 @@ impl Embedder {
         threads: usize,
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
-        crate::onnx::ensure_runtime()?;
+        let env = crate::onnx::environment()?;
         let manual = cache_dir.join("manual-e5");
         let endpoint = download::hf_endpoint();
         for (remote, local) in E5_FILES {
@@ -110,16 +120,18 @@ impl Embedder {
         let model = TextEmbedding::try_new_from_user_defined(
             user_model,
             InitOptionsUserDefined::new()
+                .with_environment(env)
                 .with_max_length(512)
                 .with_intra_threads(threads)
-                .with_execution_providers(vec![crate::threads::cpu_provider()]),
+                .with_execution_providers(vec![crate::threads::cpu_provider()])
+                .with_auto_device(crate::threads::DEVICE_POLICY),
         )?;
         Ok(Self { model })
     }
 
     pub fn embed_passages(&mut self, docs: &[String]) -> Result<Vec<Vec<f32>>> {
         let prefixed: Vec<String> = docs.iter().map(|d| format!("passage: {d}")).collect();
-        let mut vecs = self.model.embed(&prefixed, Some(16))?;
+        let mut vecs = self.model.embed(&prefixed, Some(PASSAGE_BATCH))?;
         for v in &mut vecs {
             normalize(v);
         }
