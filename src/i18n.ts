@@ -655,6 +655,7 @@ const ZH: Record<string, string> = {
   "No matches in your stars": "stars 中无匹配",
   "No matching bookmarks or history": "无匹配的书签或历史",
   "No matching clips": "无匹配的剪贴内容",
+  "No matches in {bin}": "{bin}中无匹配",
   "No matches in indexed folders": "索引文件夹中无匹配",
   // result rows
   Application: "应用程序",
@@ -812,7 +813,7 @@ export function currentLang(): Lang {
 }
 
 export function tf(s: string, vars: Record<string, string | number>): string {
-  let out = t(s);
-  for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(String(v));
-  return out;
+  return t(s).replace(/\{([^{}]+)\}/g, (token, key: string) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : token,
+  );
 }

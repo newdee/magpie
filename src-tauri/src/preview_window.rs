@@ -47,9 +47,9 @@ fn windows_placeable(linux: bool, env: impl Fn(&str) -> Option<String>) -> bool 
     }
     let wayland = env("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
         || env("XDG_SESSION_TYPE").is_some_and(|v| v.eq_ignore_ascii_case("wayland"));
-    // GDK_BACKEND is a list in order of preference: "x11" or "x11,wayland"
-    let x11_first = env("GDK_BACKEND").is_some_and(|v| v.trim_start().starts_with("x11"));
-    !wayland || x11_first
+    // A preference list permits fallback to Wayland. Only forced X11 is certain.
+    let forced_x11 = env("GDK_BACKEND").is_some_and(|v| v.trim() == "x11");
+    !wayland || forced_x11
 }
 
 /// See [`windows_placeable`]; for this process, in the status the page reads.
@@ -262,7 +262,7 @@ pub(crate) async fn show_preview(app: AppHandle) -> Result<(), String> {
     // not draw a hidden window, so its last frame would show first)
     let seq = begin_reveal(&app, Pane::Preview);
     if let Err(e) = pane.show() {
-        log::warn!("could not show the preview: {e}");
+        return Err(format!("could not show the preview: {e}"));
     }
     let _ = app.emit_to(PREVIEW_LABEL, "preview-shown", seq);
     Ok(())
@@ -292,6 +292,7 @@ mod tests {
             "the AppImage, or a user, puts GTK on XWayland"
         );
         assert!(!windows_placeable(true, env_of(&[("WAYLAND_DISPLAY", "w"), ("GDK_BACKEND", "wayland,x11")])));
+        assert!(!windows_placeable(true, env_of(&[("WAYLAND_DISPLAY", "w"), ("GDK_BACKEND", "x11,wayland")])));
         assert!(windows_placeable(true, env_of(&[("WAYLAND_DISPLAY", "")])), "an empty WAYLAND_DISPLAY");
     }
 

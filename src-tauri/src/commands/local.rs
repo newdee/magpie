@@ -487,8 +487,7 @@ pub(crate) fn rescan_minutes(app: &AppHandle) -> u64 {
         .unwrap_or(DEFAULT_RESCAN_MINUTES)
 }
 
-/// Rebuild the watcher when it is on but covers fewer folders than the last
-/// full walk could open: one could not be watched when it was built (a share
+/// Rebuild the watcher when a root opened by the last full walk is missing: one could not be watched when it was built (a share
 /// offline, a drive not yet mounted) and is back now. Blocks while a watch on a
 /// share that still does not answer times out: call it off the async threads.
 fn rewatch_if_partial(app: &AppHandle) {
@@ -496,11 +495,14 @@ fn rewatch_if_partial(app: &AppHandle) {
     if state.watch_status.lock().unwrap().as_str() != "watching" {
         return; // off, or the watcher itself failed: nothing to retry here
     }
-    let registered = db::open(&state.db_path)
-        .ok()
-        .and_then(|c| files::list_folders(&c).ok())
-        .map_or(0, |f| f.iter().filter(|f| !f.unreachable).count());
-    if state.watched_folders.load(Ordering::SeqCst) < registered {
+    let Some(registered) = db::open(&state.db_path).ok().and_then(|c| files::list_folders(&c).ok()) else {
+        return;
+    };
+    let missing = {
+        let watched = state.watched_folders.lock().unwrap();
+        registered.iter().any(|f| !f.unreachable && !watched.contains(&f.path))
+    };
+    if missing {
         rewatch_now(app);
     }
 }
@@ -535,7 +537,7 @@ fn rewatch_now(app: &AppHandle) {
     if !enabled {
         *state.watcher.lock().unwrap() = None;
         *state.watch_status.lock().unwrap() = String::new();
-        state.watched_folders.store(0, Ordering::SeqCst);
+        state.watched_folders.lock().unwrap().clear();
         return;
     }
     let folders = conn.as_ref().and_then(|c| files::list_folders(c).ok()).unwrap_or_default();
@@ -564,19 +566,21 @@ fn rewatch_now(app: &AppHandle) {
             log::warn!("file watcher unavailable: {e}");
             *state.watcher.lock().unwrap() = None;
             *state.watch_status.lock().unwrap() = format!("failed: {e}");
-            state.watched_folders.store(0, Ordering::SeqCst);
+            state.watched_folders.lock().unwrap().clear();
             return;
         }
     };
-    let mut watched = 0usize;
+    let mut watched = std::collections::HashSet::new();
     for f in &folders {
         match watcher.watch(Path::new(&f.path), notify::RecursiveMode::Recursive) {
-            Ok(()) => watched += 1,
+            Ok(()) => {
+                watched.insert(f.path.clone());
+            }
             Err(e) => log::warn!("file watcher: cannot watch {}: {e}", f.path),
         }
     }
-    log::info!("file watcher on {watched} of {} folders", folders.len());
-    state.watched_folders.store(watched, Ordering::SeqCst);
+    log::info!("file watcher on {} of {} folders", watched.len(), folders.len());
+    *state.watched_folders.lock().unwrap() = watched;
     *state.watch_status.lock().unwrap() = "watching".into();
     // the old watcher (if any) drops here and stops reporting
     *state.watcher.lock().unwrap() = Some(watcher);

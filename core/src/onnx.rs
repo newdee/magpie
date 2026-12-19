@@ -64,6 +64,13 @@ fn candidates() -> Vec<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg(any(windows, target_os = "macos"))]
+    fn repeated_model_loads_share_the_environment() {
+        let _first = super::environment().unwrap();
+        let _second = super::environment().unwrap();
+    }
+
+    #[test]
     #[cfg(not(windows))]
     fn the_bundle_folder_is_looked_in_after_the_override() {
         let c = super::candidates();

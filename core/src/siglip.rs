@@ -298,3 +298,26 @@ fn rgb_triple(v: &serde_json::Value, default: f32) -> [f32; 3] {
     let get = |i: usize| v[i].as_f64().map(|f| f as f32).unwrap_or(default);
     [get(0), get(1), get(2)]
 }
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+#[test]
+fn loads_both_sessions_from_local_fixtures() {
+    // A single Identity node with one float input and output, ONNX opset 13.
+    const MODEL: &[u8] = &[8, 8, 58, 58, 10, 16, 10, 1, 120, 18, 1, 121, 34, 8, 73, 100, 101, 110, 116, 105, 116, 121, 18, 4, 116, 101, 115, 116, 90, 15, 10, 1, 120, 18, 10, 10, 8, 8, 1, 18, 4, 10, 2, 8, 1, 98, 15, 10, 1, 121, 18, 10, 10, 8, 8, 1, 18, 4, 10, 2, 8, 1, 66, 2, 16, 13];
+    let dir = std::env::temp_dir().join(format!("magpie-siglip-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let paths = ModelPaths {
+        text: dir.join("text.onnx"),
+        vision: dir.join("vision.onnx"),
+        tokenizer: dir.join("tokenizer.json"),
+        preprocessor: dir.join("preprocessor.json"),
+        tokenizer_config: None,
+    };
+    std::fs::write(&paths.text, MODEL).unwrap();
+    std::fs::write(&paths.vision, MODEL).unwrap();
+    std::fs::write(&paths.tokenizer, r#"{"model":{"type":"WordLevel","vocab":{"</s>":0},"unk_token":"</s>"}}"#).unwrap();
+    std::fs::write(&paths.preprocessor, "{}").unwrap();
+    let loaded = Siglip::from_paths(paths, 1);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(loaded.unwrap().pad_id, 0);
+}

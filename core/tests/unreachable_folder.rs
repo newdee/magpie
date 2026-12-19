@@ -217,3 +217,21 @@ impl Drop for Deny {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_readable_mountpoint_on_another_device_keeps_the_index() {
+    let base = scratch("device");
+    let share = base.join("share");
+    let conn = db::open_in_memory().unwrap();
+    let id = files::add_folder(&conn, &share.to_string_lossy()).unwrap();
+    files::index_folders(&conn, |_| {}).unwrap();
+    db::meta_set(&conn, &format!("folder_device_{id}"), "different").unwrap();
+    let missing = share.join("a.txt");
+    std::fs::remove_file(&missing).unwrap();
+    assert_eq!(files::index_changed(&conn, &[missing], |_| {}).unwrap().removed, 0);
+    assert_eq!(files::index_folders(&conn, |_| {}).unwrap().removed, 0);
+    assert_eq!(indexed(&conn), (2, true));
+    assert!(files::clear_folder_files(&conn, id).is_err());
+    std::fs::remove_dir_all(base).unwrap();
+}

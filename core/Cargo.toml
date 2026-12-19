@@ -54,7 +54,7 @@ sha2 = "0.11.0"
 qrcode = { version = "0.14.1", default-features = false, features = ["image"] }
 listeners = "0.6.1"
 if-addrs = "0.15.0"
-trash = "5.2.9"
+trash = "5.4.2"
 similar = "3.2.0"
 rqrr = "0.11.0"
 dirs = "7.0.0"

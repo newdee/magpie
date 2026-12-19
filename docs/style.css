@@ -955,7 +955,6 @@ h2,
   flex: 1;
   min-width: 0;
   border: 0;
-  outline: 0;
   background: none;
   font: 600 34px/1.2 var(--hand);
   color: var(--ink);
@@ -1046,7 +1045,6 @@ h2,
   flex: 1;
   min-width: 0;
   border: 0;
-  outline: 0;
   background: none;
   font: 600 26px/1.2 var(--hand);
   color: var(--ink);
@@ -1387,7 +1385,7 @@ footer {
     display: none;
   }
 }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce), (max-height: 480px) {
   html {
     scroll-behavior: auto;
   }

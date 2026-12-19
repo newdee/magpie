@@ -1669,6 +1669,11 @@ input.query:active {
   background: color-mix(in srgb, var(--error) 10%, transparent);
 }
 
+[data-theme="glass"] .conn-badge.bad,
+[data-theme="glass"] .app-badge.bin-badge {
+  background: var(--bg-fallback);
+}
+
 .conn-badge.bad .conn-dot {
   background: var(--error);
 }

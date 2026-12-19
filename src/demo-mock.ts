@@ -992,10 +992,11 @@ mockIPC((cmd, args) => {
     case "search_bin":
     case "bin_count": {
       const now = Math.floor(Date.now() / 1000);
+      const windows = /Windows/i.test(navigator.userAgent);
       const bin = [
-        { id: "b1", name: "报价单-2026Q4.xlsx", original_dir: "C:\\Users\\demo\\Documents\\工作", deleted: now - 3600, size: 48213, is_dir: false, ext: "xlsx" },
-        { id: "b2", name: "vector-search-notes.md", original_dir: "C:\\Users\\demo\\Notes", deleted: now - 86400 * 2, size: 2210, is_dir: false, ext: "md" },
-        { id: "b3", name: "旅行照片", original_dir: "D:\\Photos\\2025", deleted: now - 86400 * 9, size: null, is_dir: true, ext: null },
+        { id: "b1", name: "报价单-2026Q4.xlsx", original_dir: windows ? "C:\\Users\\demo\\Documents\\工作" : "/Users/demo/Documents/工作", deleted: now - 3600, size: 48213, is_dir: false, ext: "xlsx" },
+        { id: "b2", name: "vector-search-notes.md", original_dir: windows ? "C:\\Users\\demo\\Notes" : "/Users/demo/Notes", deleted: now - 86400 * 2, size: 2210, is_dir: false, ext: "md" },
+        { id: "b3", name: "旅行照片", original_dir: windows ? "D:\\Photos\\2025" : "/Volumes/Photos/2025", deleted: now - 86400 * 9, size: null, is_dir: true, ext: null },
         { id: "b4", name: "report-draft.docx", original_dir: null, deleted: now - 86400 * 30, size: 91822, is_dir: false, ext: "docx" },
       ];
       const ql = q.trim().toLowerCase();
@@ -1010,6 +1011,7 @@ mockIPC((cmd, args) => {
     case "restore_bin":
       return { dry_run: "dry run: restore" };
     case "purge_bin":
+      if ((args as { confirmed?: boolean })?.confirmed !== true) throw new Error("confirm first");
       return "dry run: purge";
     case "preview_bin":
       return { kind: "text", text: "（演示）回收站里的文件内容", clipped_head: false, clipped_tail: false };

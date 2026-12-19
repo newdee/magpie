@@ -1,3 +1,4 @@
+import { runConfirmedAction } from "./confirmed-action";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
@@ -27,6 +28,7 @@ import {
   bgIconEnabled,
   setBgIconEnabled,
   scopePlace,
+  SCOPE_PLACE_KEY,
   setScopePlace,
   type ScopePlace,
   todayText,
@@ -351,7 +353,7 @@ function binOriginalPath(h: BinHit): string | null {
   if (h.original_dir == null) return null;
   // a `\` can be part of a folder's name outside Windows
   const sep = IS_WIN ? "\\" : "/";
-  return `${h.original_dir.replace(/[\\/]$/, "")}${sep}${h.name}`;
+  return `${h.original_dir.replace(IS_WIN ? /[\\/]$/ : /\/$/, "")}${sep}${h.name}`;
 }
 
 /// The last row of the "all" scope: how many more match in the bin; Enter
@@ -685,6 +687,7 @@ const LOCAL_KEYS = [
   "magpie.defaulttab",
   "magpie.tabreset",
   "magpie.theme",
+  SCOPE_PLACE_KEY,
   "magpie.thumbsize",
   "magpie.thumbfit",
   "magpie.fileaction",
@@ -1059,6 +1062,9 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Hit[]>([]);
   const [selected, setSelected] = useState(0);
+  useEffect(() => {
+    setSelected((i) => Math.min(i, Math.max(0, results.length - 1)));
+  }, [results.length]);
   // read by the search while its parts arrive (see runSearch): which row is
   // selected, and whether it is still the first one
   const selectedRef = useRef(selected);
@@ -1617,8 +1623,16 @@ export default function App() {
   // listing up to 10 s old (recycle.rs)
   const binFreshRef = useRef(true);
   // macOS without Full Disk Access: the bin scope shows how to grant it
+  const [binCompleted, setBinCompleted] = useState<string | null>(null);
   const [binNoAccess, setBinNoAccess] = useState(false);
   const setScope = useCallback((s: LocalScope) => {
+    if (localScopeRef.current !== s) {
+      ++searchSeqRef.current;
+      setResults([]);
+      setActionsOpen(false);
+      setBinNoAccess(false);
+      setArmed(null);
+    }
     if (s === "bin") binFreshRef.current = true;
     setLocalScope(s);
     localStorage.setItem("magpie.scope", s);
@@ -1724,14 +1738,19 @@ export default function App() {
       try {
         const r = await invoke<{ no_access: boolean; hits: Omit<BinHit, "kind">[] }>("search_bin", { query: q, fresh });
         if (seq === searchSeqRef.current && sourceRef.current === srcIdx) {
+          setBinCompleted(r.no_access ? null : q);
           setBinNoAccess(r.no_access);
           show(r.hits.map((h) => ({ ...h, kind: "bin" as const })));
         }
       } catch (e) {
         // no rows of another scope left under this one, where Enter would
         // open a file instead of putting one back
-        if (seq === searchSeqRef.current && sourceRef.current === srcIdx) show([]);
-        setLastError(String(e));
+        if (seq === searchSeqRef.current && sourceRef.current === srcIdx) {
+          setBinCompleted(null);
+          setBinNoAccess(false);
+          show([]);
+          setLastError(String(e));
+        }
       }
       return;
     }
@@ -2055,6 +2074,9 @@ export default function App() {
 
   // live search, debounced; an active image query searches by similarity instead
   useEffect(() => {
+    ++searchSeqRef.current;
+    setBinCompleted(null);
+    setBinNoAccess(false);
     if (imageQuery) {
       invoke<Hit[]>("search_by_image", {
         path: imageQuery.path ?? null,
@@ -2154,7 +2176,9 @@ export default function App() {
   // a focus bounce while the window is being shown from hiding it again.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let generation = 0;
     const un = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+      const event = ++generation;
       clearTimeout(timer);
       if (!focused) setRevealed((s) => (s.size ? new Set() : s));
       if (focused || !hideOnBlurRef.current || holdOpenCount > 0) return;
@@ -2166,12 +2190,13 @@ export default function App() {
         void getCurrentWindow()
           .isVisible()
           .then((shown) => {
-            if (shown && hideOnBlurRef.current && holdOpenCount === 0) void hidePalette(true);
+            if (event === generation && shown && hideOnBlurRef.current && holdOpenCount === 0) void hidePalette(true);
           })
           .catch(() => {});
       }, 120);
     });
     return () => {
+      ++generation;
       clearTimeout(timer);
       void un.then((f) => f());
     };
@@ -2232,6 +2257,10 @@ export default function App() {
         refreshStatus();
       }),
       // the status carries this one (token_rejected), worded for the user
+      listen("preview-closed", () => {
+        previewWindowOut.current = false;
+        setPreviewOpen(false);
+      }),
       listen("sync-token-rejected", () => {
         setStarsProgress(null);
         // an earlier sync's error text gives way to the status
@@ -2612,7 +2641,11 @@ export default function App() {
           await invoke("hide_preview");
         }
       })
-      .catch(() => {});
+      .catch((e) => {
+        previewWindowOut.current = false;
+        setPreviewOpen(false);
+        setLastError(String(e));
+      });
   }, []);
   useEffect(() => {
     if (!DEMO) syncPreviewWindow();
@@ -2697,7 +2730,7 @@ export default function App() {
   // or after a few seconds
   useEffect(() => {
     setArmed(null);
-  }, [selectedKey]);
+  }, [selectedKey, actionsOpen]);
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(null), 4000);
@@ -2812,8 +2845,12 @@ export default function App() {
   /// "Put back to…": a folder the user picks.
   const restoreBinTo = useCallback(
     async (hit: BinHit) => {
-      const dir = await holdOpen(() => openDialog({ directory: true, multiple: false }));
-      if (typeof dir === "string") await restoreBin(hit, dir);
+      try {
+        const dir = await holdOpen(() => openDialog({ directory: true, multiple: false }));
+        if (typeof dir === "string") await restoreBin(hit, dir);
+      } catch (e) {
+        setLastError(String(e));
+      }
     },
     [restoreBin],
   );
@@ -3012,11 +3049,6 @@ export default function App() {
               risky: true,
               run: async () => {
                 const k = hitKey(hit);
-                if (armedRef.current !== k) {
-                  setArmed(k);
-                  return;
-                }
-                setArmed(null);
                 try {
                   const said = await invoke<string>("purge_bin", { id: hit.id, confirmed: true });
                   if (said.startsWith("dry run")) {
@@ -3299,7 +3331,7 @@ export default function App() {
           ];
       }
     },
-    [fileAction, openHit, runRisky, finishAction, refreshResults, editors, revealed, toggleReveal, editAppName, editFile, loadWorkspaces],
+    [fileAction, openHit, restoreBin, restoreBinTo, runRisky, finishAction, refreshResults, editors, revealed, toggleReveal, editAppName, editFile, loadWorkspaces],
   );
 
   // the add-to-workspace entries any openable row gets: the three most
@@ -3364,10 +3396,18 @@ export default function App() {
   /// Run the menu's highlighted action. A risky one arms on the first
   /// Enter (the menu stays, showing the confirmation) and runs on the second.
   const runMenuAction = useCallback(
-    async (i: number) => {
+    async (i: number, repeat = false) => {
       const a = menuActions[i];
       if (!a) return;
       const hit = results[selected];
+      if (a.key === "purge" && hit?.kind === "bin") {
+        await runConfirmedAction(hitKey(hit), armedRef.current, repeat, setArmed, async () => {
+          setActionsOpen(false);
+          await a.run();
+          inputRef.current?.focus();
+        });
+        return;
+      }
       if (a.risky && hit && armedRef.current !== hitKey(hit)) {
         await a.run(); // arms
         return;
@@ -3582,7 +3622,7 @@ export default function App() {
         }
         if (e.key === "Enter") {
           e.preventDefault();
-          void runMenuAction(actionSel);
+          void runMenuAction(actionSel, e.repeat);
           return;
         }
         if (e.key === "Escape") {
@@ -3635,7 +3675,7 @@ export default function App() {
           break;
         case "Delete":
         case "Backspace":
-          if (deletesClips(e, IS_MAC) && source === "clips" && max >= 0) {
+          if (!showSettings && deletesClips(e, IS_MAC) && source === "clips" && max >= 0) {
             e.preventDefault();
             void deleteSelectedClips();
           }
@@ -7299,7 +7339,7 @@ export default function App() {
         )
       )}
 
-      {!needsToken && !showSettings && results.length === 0 && query.trim() !== "" && !noteHit && !wsNaming && !scriptOut && (
+      {!(source === "local" && localScope === "bin" && binCompleted !== query) && !needsToken && !showSettings && results.length === 0 && query.trim() !== "" && !noteHit && !wsNaming && !scriptOut && (
         <div className="empty">
           {source === "github-stars"
             ? t("No matches in your stars")
@@ -7307,7 +7347,9 @@ export default function App() {
               ? t("No matching bookmarks or history")
               : source === "clips"
                 ? t("No matching clips")
-                : t("No matches in indexed folders")}
+                : localScope === "bin"
+                  ? tf("No matches in {bin}", { bin: t(BIN_LABEL) })
+                  : t("No matches in indexed folders")}
         </div>
       )}
 
@@ -8002,7 +8044,7 @@ export function PreviewPane({
             )}
           </div>
         </>
-      ) : data == null ? (
+      ) : data == null && !(hit.kind === "bin" && hit.is_dir) ? (
         // still loading (a local file waits for the selection to rest): the
         // index's thumbnail stands in, so the pane is not blank meanwhile
         (hit.kind === "file" || hit.kind === "video") && hit.thumb ? (

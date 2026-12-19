@@ -49,21 +49,21 @@ fn limits_from(conn: &Connection) -> Limits {
 /// The text a file is indexed with. Every file is indexed by name; content
 /// is extracted only for types we understand and only under the size cap.
 /// Anything else (binaries, video, oversized files) stays findable by name.
-fn content_of(path: &Path, len: u64, limits: Limits) -> Option<String> {
-    if is_image(path) {
+fn content_of(path: &Path, name: &Path, len: u64, limits: Limits) -> Option<String> {
+    if is_image(name) {
         None // pixels are indexed via SigLIP, not as text
-    } else if is_pdf(path) {
+    } else if is_pdf(name) {
         (len <= limits.doc_bytes)
             .then(|| extract_pdf_text(path, limits.char_cap))
             .flatten()
-    } else if is_office(path) {
+    } else if is_office(name) {
         (len <= limits.doc_bytes)
             .then(|| extract_office_text(path, limits.char_cap))
             .flatten()
-    } else if is_zip(path) {
+    } else if is_zip(name) {
         // no size cap: only the entry list at the end of the file is read
         zip_listing(path, limits.char_cap)
-    } else if is_text_ext(path) {
+    } else if is_text_ext(name) {
         (len <= limits.file_bytes)
             .then(|| read_text_full(path, limits))
             .flatten()
@@ -74,13 +74,12 @@ fn content_of(path: &Path, len: u64, limits: Limits) -> Option<String> {
 
 /// The text of a file that is not in the index (one in the Recycle Bin), read
 /// the way indexing would with the default size cap. The type comes from the
-/// path's extension: the Windows bin stores a file as `$RAB12CD.txt`, keeping
-/// it, and the other platforms keep the whole name.
-pub fn text_of_unindexed(path: &Path) -> Option<String> {
+/// original name, since a collision suffix can hide the stored extension.
+pub fn text_of_unindexed(path: &Path, name: &Path) -> Option<String> {
     let len = std::fs::metadata(path).ok()?.len();
     let bytes = DEFAULT_MAX_FILE_MB * 1024 * 1024;
     let limits = Limits { file_bytes: bytes, doc_bytes: bytes.max(MAX_PDF_SIZE), char_cap: CONTENT_CHAR_CAP };
-    content_of(path, len, limits)
+    content_of(path, name, len, limits)
 }
 
 /// Binary sniff window (a NUL in the first 8KB marks a file as binary).
@@ -193,6 +192,25 @@ pub fn register_folder(conn: &Connection, canonical: &str) -> Result<i64> {
     )?)
 }
 
+/// An unmounted Linux volume can leave a readable directory at the
+/// same path. Remember the filesystem seen on the first successful scan.
+fn same_volume(conn: &Connection, id: i64, root: &Path) -> Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = std::fs::metadata(root) else { return Ok(false) };
+        let key = format!("folder_device_{id}");
+        let current = meta.dev().to_string();
+        if let Some(expected) = crate::db::meta_get(conn, &key)? {
+            return Ok(expected == current);
+        }
+        crate::db::meta_set(conn, &key, &current)?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (conn, id, root);
+    Ok(true)
+}
+
 /// Wipe one folder's files (FTS via triggers, vectors via FK cascade) so the
 /// next index pass rebuilds it from scratch. Refused while the folder cannot
 /// be opened: the pass could not rebuild it, and the files kept for it would
@@ -204,7 +222,7 @@ pub fn clear_folder_files(conn: &Connection, folder_id: i64) -> Result<()> {
     else {
         return Ok(()); // removed meanwhile: nothing to wipe, as before
     };
-    if !can_open(Path::new(&path)) {
+    if !can_open(Path::new(&path)) || !same_volume(conn, folder_id, Path::new(&path))? {
         bail!("cannot open {path} now (a share offline or a drive not connected); rebuild it once it is back");
     }
     conn.execute("DELETE FROM files WHERE folder_id = ?1", [folder_id])?;
@@ -296,6 +314,8 @@ pub fn forget_path(conn: &Connection, path: &str) -> Result<usize> {
 pub fn remove_folder(conn: &Connection, folder_id: i64) -> Result<()> {
     // explicit deletes so the FTS sync triggers fire (FK cascade is not relied on)
     conn.execute("DELETE FROM files WHERE folder_id = ?1", [folder_id])?;
+    #[cfg(target_os = "linux")]
+    conn.execute("DELETE FROM meta WHERE key = ?1", [format!("folder_device_{folder_id}")])?;
     conn.execute("DELETE FROM folders WHERE id = ?1", [folder_id])?;
     Ok(())
 }
@@ -497,7 +517,7 @@ impl<'a> Scan<'a> {
                 return Ok(());
             }
         }
-        let content = content_of(path, meta.len(), self.limits);
+        let content = content_of(path, path, meta.len(), self.limits);
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -644,9 +664,9 @@ pub fn index_folders(
         // a folder that cannot be opened (or stopped answering during the
         // walk) is unreachable, not empty: an offline share or an unmounted
         // drive keeps its files until the user removes the folder
-        let reachable = can_open(root) && {
+        let reachable = can_open(root) && same_volume(conn, folder.id, root)? && {
             scan.walk(folder.id, root, None, &mut progress)?;
-            can_open(root)
+            can_open(root) && same_volume(conn, folder.id, root)?
         };
         if !reachable {
             scan.unread.push(root.to_path_buf());
@@ -697,11 +717,10 @@ pub fn index_changed(
     let mut trees: Vec<(i64, PathBuf)> = Vec::new();
     let mut dirs: Vec<(i64, PathBuf)> = Vec::new();
     let mut gone: Vec<PathBuf> = Vec::new();
-    let mut root_open: HashMap<PathBuf, bool> = HashMap::new();
     for p in paths {
         let Some(folder) = scan.folder_of(p) else { continue };
         let (fid, root) = (folder.id, PathBuf::from(&folder.path));
-        if !scan.walk_reaches(&root, p) {
+        if !same_volume(conn, fid, &root)? || !scan.walk_reaches(&root, p) {
             continue;
         }
         match std::fs::metadata(p) {
@@ -711,7 +730,7 @@ pub fn index_changed(
             // any other failure (the share went offline) says nothing
             Err(e)
                 if e.kind() != std::io::ErrorKind::NotFound
-                    || !*root_open.entry(root.clone()).or_insert_with(|| can_open(&root)) =>
+                    || !can_open(&root) =>
             {
                 continue
             }
@@ -741,6 +760,13 @@ pub fn index_changed(
     for (fid, dir) in &dirs {
         if dir.is_dir() {
             scan.walk(*fid, dir, Some(1), &mut progress)?;
+        }
+    }
+    // A share can go offline after an earlier notification in this batch.
+    for folder in &scan.folders {
+        let root = Path::new(&folder.path);
+        if paths.iter().any(|p| p.starts_with(root)) && (!can_open(root) || !same_volume(conn, folder.id, root)?) {
+            scan.unread.push(root.to_path_buf());
         }
     }
     scan.prune(|path| {

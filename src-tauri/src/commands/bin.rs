@@ -104,7 +104,7 @@ pub(crate) fn purge_bin(id: String, confirmed: bool) -> Result<String, String> {
 #[tauri::command]
 pub(crate) async fn preview_bin(id: String, query: Option<String>) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
-        let items = recycle::cached(false, Reach::Every).map_err(err_str)?;
+        let items = recycle::cached(true, Reach::Every).map_err(err_str)?;
         let Some(it) = items.iter().find(|it| it.id == id) else {
             return Ok(json!({ "kind": "none" }));
         };
@@ -129,7 +129,7 @@ pub(crate) async fn preview_bin(id: String, query: Option<String>) -> Result<ser
                 "clipped_tail": tail || z.names.lines().count() < z.files,
             }));
         }
-        let Some(text) = files::text_of_unindexed(stored).filter(|t| !t.is_empty()) else {
+        let Some(text) = files::text_of_unindexed(stored, Path::new(&it.name)).filter(|t| !t.is_empty()) else {
             return Ok(json!({ "kind": "none" }));
         };
         let (text, head, tail) = super::preview::text_window(&text, query.as_deref(), false);
@@ -190,19 +190,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "moves a file of its own through the real Recycle Bin"]
     async fn the_commands_follow_the_bin() {
-        // what an earlier failed run left: only this test's own names
-        const PREFIX: &str = "magpie-bin-cmd-";
-        for it in recycle::list(Reach::Every).unwrap().iter().filter(|i| i.name.starts_with(PREFIX)) {
-            recycle::purge(&it.id).unwrap();
-        }
-        for d in std::fs::read_dir(std::env::temp_dir()).unwrap().flatten() {
-            if d.file_name().to_string_lossy().starts_with(PREFIX) {
-                std::fs::remove_dir_all(d.path()).unwrap();
-            }
-        }
-        let tag = format!("{PREFIX}{}", std::process::id());
+        let tag = format!("magpie-bin-cmd-{}-{}", std::process::id(), std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
         let dir = std::env::temp_dir().join(&tag);
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
         let path = dir.join(format!("{tag}.txt"));
         std::fs::write(&path, "text read in the bin").unwrap();
         let hits = |r: &serde_json::Value| r["hits"].as_array().unwrap().clone();
@@ -243,6 +234,7 @@ mod tests {
         assert_eq!((back["renamed"].as_bool(), back["left_in_bin"].as_bool()), (Some(false), Some(false)));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "text read in the bin");
         assert!(hits(&search_bin(tag.clone(), None).unwrap()).is_empty(), "gone from the bin");
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 }

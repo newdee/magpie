@@ -7,7 +7,7 @@
 #![recursion_limit = "256"]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use anyhow::Result;
@@ -115,8 +115,8 @@ struct AppState {
     pending: Arc<StdMutex<watch::Pending>>,
     /// "" (off) / "watching" / "failed: <why>".
     watch_status: Arc<StdMutex<String>>,
-    /// How many of the registered folders the watcher covers.
-    watched_folders: Arc<AtomicUsize>,
+    /// Which of the registered folders the watcher covers.
+    watched_folders: StdMutex<std::collections::HashSet<String>>,
 }
 
 /// Take a model's lock for a pass that has to wait for it (the local index
@@ -1181,7 +1181,7 @@ pub fn run() {
                 watcher: Arc::new(StdMutex::new(None)),
                 pending: Arc::new(StdMutex::new(watch::Pending::default())),
                 watch_status: Arc::new(StdMutex::new(String::new())),
-                watched_folders: Arc::new(AtomicUsize::new(0)),
+                watched_folders: StdMutex::default(),
             });
             if clipboard_enabled {
                 spawn_clip_watcher(app.handle().clone());
@@ -1381,6 +1381,7 @@ pub fn run() {
                 // kept for the session: closing either window only hides it
                 if window.label() == preview_window::PREVIEW_LABEL {
                     preview_window::hide_preview_window(window.app_handle());
+                    let _ = window.app_handle().emit("preview-closed", ());
                 } else {
                     dismiss_palette(window.app_handle());
                 }

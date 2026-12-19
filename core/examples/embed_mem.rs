@@ -58,6 +58,7 @@ fn main() -> anyhow::Result<()> {
     let batches: usize = args.get(2).map(|s| s.parse()).transpose()?.unwrap_or(8);
     let threads: usize = args.get(3).map(|s| s.parse()).transpose()?.unwrap_or(4);
     let batch: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(16);
+    anyhow::ensure!(batches > 0 && batch > 0, "batches and batch size must be positive");
     println!("batches {batches}, threads {threads}, batch size {batch}");
     memory("start");
     let mut embedder = Embedder::new_with_fallback(cache, threads, &mut |m| println!("[load] {m}"))?;

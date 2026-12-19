@@ -164,7 +164,7 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
         .map(|v| v != "0")
         .unwrap_or(true);
     let watch_status = state.watch_status.lock().unwrap().clone();
-    let watched_folders = state.watched_folders.load(Ordering::SeqCst);
+    let watched_folders = state.watched_folders.lock().unwrap().len();
     let rescan_every = db::meta_get(&conn, "rescan_minutes")
         .ok()
         .flatten()

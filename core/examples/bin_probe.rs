@@ -47,8 +47,8 @@ fn main() -> anyhow::Result<()> {
 
     let base = std::env::var_os("BIN_PROBE_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
     let dir = base.join(format!("magpie-bin-probe-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    let name = format!("magpie-bin-probe-{}.txt", std::process::id());
+    std::fs::create_dir(&dir)?;
+    let name = format!("magpie-bin-probe-{}-{}.txt", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos());
     let path = dir.join(&name);
     // the probe's own items in the bin now, with where they came from (only
     // its own names are printed)
@@ -83,7 +83,7 @@ fn main() -> anyhow::Result<()> {
     trash::delete(&path)?;
     let it = find(&dir)?;
     println!("found with origin, deleted {}s ago", chrono::Utc::now().timestamp() - it.deleted);
-    println!("text in the bin: {:?}", files::text_of_unindexed(Path::new(&it.stored)));
+    println!("text in the bin: {:?}", files::text_of_unindexed(Path::new(&it.stored), Path::new(&it.name)));
     let hit = recycle::search(&recycle::list(Reach::Every)?, &format!("bin-probe-{}", std::process::id()), 5);
     println!("search finds it: {}", hit.len());
 
@@ -109,6 +109,7 @@ fn main() -> anyhow::Result<()> {
     let back = put_back(&it, &gone)?;
     println!("folder remade: {}", back == deep && deep.exists());
     std::fs::remove_file(&deep)?;
+    std::fs::remove_dir(&gone)?;
 
     // 3. restore somewhere else, and across disks when one is given
     let mut elsewhere = vec![dir.join("other")];
@@ -116,6 +117,7 @@ fn main() -> anyhow::Result<()> {
         elsewhere.push(PathBuf::from(o).join(format!("magpie-bin-probe-other-{}", std::process::id())));
     }
     for other in &elsewhere {
+        std::fs::create_dir(other)?;
         std::fs::write(&path, "elsewhere")?;
         trash::delete(&path)?;
         let it = find(&dir)?;
@@ -127,7 +129,8 @@ fn main() -> anyhow::Result<()> {
             std::fs::read_to_string(&back)? == "elsewhere",
             !Path::new(&it.stored).exists(),
         );
-        std::fs::remove_dir_all(other)?;
+        std::fs::remove_file(back)?;
+        std::fs::remove_dir(other)?;
     }
 
     // 4. magpie's own delete: the origin is known at once (macOS: from its
@@ -149,7 +152,7 @@ fn main() -> anyhow::Result<()> {
     recycle::purge(&it.id)?;
     println!("purged gone from bin: {}, stored gone: {}", !recycle::list(Reach::Every)?.iter().any(|i| i.name == name), !Path::new(&it.stored).exists());
     println!("unknown id refused: {}", recycle::purge(&path.to_string_lossy()).is_err());
-    std::fs::remove_dir_all(&dir)?;
+    std::fs::remove_dir(&dir)?;
     println!("bin count back to start: {}", recycle::list(Reach::Every)?.len() == all.len());
     Ok(())
 }

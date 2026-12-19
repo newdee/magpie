@@ -195,12 +195,13 @@ pub(crate) async fn run_sync(
     .await;
     // the verdict belongs to the token this sync used: set_token_rejected_for
     // records it only while that token is still the stored one. Noting it is
-    // secondary: a failure to note does not change the sync's own outcome.
+    // secondary, but if it fails the UI needs an explicit sync error.
     let report = match synced {
         Err(e) => {
             if magpie_core::github::is_token_rejected(&e) {
                 if let Err(w) = db::set_token_rejected_for(&conn, &token, true) {
                     log::warn!("could not note the rejected token: {w:#}");
+                    return Err(anyhow::anyhow!("GitHub rejected the token and its status could not be saved"));
                 }
             }
             return Err(e);

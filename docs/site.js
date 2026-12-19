@@ -47,7 +47,9 @@ const seg = (p, a, b) => clamp((p - a) / (b - a));
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 const lerp = (a, b, t) => a + (b - a) * t;
 const $ = (id) => document.getElementById(id);
-const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const shortScreen = matchMedia("(max-height: 480px)");
+let reduce = motion.matches || shortScreen.matches;
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
 // ---------- feature rows ----------
@@ -176,7 +178,7 @@ function syncRail() {
   const rail = $("rail");
   // near the top of the viewport: a jump lands its target just under the
   // header, and the index should name the chapter that target belongs to
-  const probe = innerHeight * 0.15;
+  const probe = Math.max(80, innerHeight * 0.15);
   let active = null;
   for (const ch of CHAPTERS) {
     const r = $(ch.id).getBoundingClientRect();
@@ -484,6 +486,19 @@ document.querySelectorAll("#notes li").forEach((li, i) => {
 // scroll event; one late sweep covers that without polling
 addEventListener("load", () => setTimeout(sweepReveals, 120));
 
+const counterFrames = new Set();
+function updateMotion() {
+  reduce = motion.matches || shortScreen.matches;
+  cancelAnimationFrame(raf);
+  raf = 0;
+  for (const id of counterFrames) cancelAnimationFrame(id);
+  counterFrames.clear();
+  if (reduce) countUp();
+  onScroll();
+}
+motion.addEventListener("change", updateMotion);
+shortScreen.addEventListener("change", updateMotion);
+
 function countUp() {
   for (const b of document.querySelectorAll("#nums b")) {
     const n = +b.dataset.n;
@@ -498,7 +513,13 @@ function countUp() {
     (function tick(t) {
       const k = clamp((t - t0) / dur);
       b.textContent = pre + Math.round(n * (1 - Math.pow(1 - k, 3))) + post;
-      if (k < 1) requestAnimationFrame(tick);
+      if (k < 1) {
+        const id = requestAnimationFrame((now) => {
+          counterFrames.delete(id);
+          tick(now);
+        });
+        counterFrames.add(id);
+      }
     })(t0);
   }
 }
@@ -509,14 +530,14 @@ function fmtNum(v) {
   if (Number.isInteger(v)) return BigInt(v).toString();
   return v.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 }
-const round6 = (v) => Math.round(v * 1e6) / 1e6;
+const round6 = (v) => Math.abs(v) >= 1e16 ? v : Math.sign(v) * Math.round(Math.abs(v) * 1e6) / 1e6;
 function evalExpr(q) {
   if (q.length < 2 || q.length > 200) return null;
   const conv = evalConversion(q);
   if (conv) return conv;
   if (readsAsIdentifier(q)) return null;
   if (![...q].every((c) => /[0-9a-fA-F]/.test(c) || " .+-*/%^()xXbB_".includes(c))) return null;
-  const hasOp = /[+*/%^]/.test(q) || (q.includes("-") && !q.startsWith("-")) || q.startsWith("0x") || q.startsWith("0b");
+  const hasOp = /[+*/%^]/.test(q) || q.includes("-", 1) || q.startsWith("0x") || q.startsWith("0b");
   if (!hasOp) return null;
   const P = { s: q, i: 0, base: false };
   const ws = () => {
@@ -526,9 +547,9 @@ function evalExpr(q) {
     ws();
     const start = P.i;
     const rest = P.s.slice(P.i);
-    for (const [pre, re, radix] of [
-      ["0x", /[0-9a-fA-F_]/, 16],
-      ["0b", /[01_]/, 2],
+    for (const [pre, re] of [
+      ["0x", /[0-9a-fA-F_]/],
+      ["0b", /[01_]/],
     ]) {
       if (rest.toLowerCase().startsWith(pre)) {
         P.i += 2;
@@ -537,7 +558,8 @@ function evalExpr(q) {
         const txt = P.s.slice(d0, P.i).replace(/_/g, "");
         if (!txt) return null;
         P.base = true;
-        return parseInt(txt, radix);
+        const literal = BigInt(pre + txt);
+        return literal <= 0x7fffffffffffffffn ? Number(literal) : null;
       }
     }
     while (P.i < P.s.length && /[0-9.]/.test(P.s[P.i])) P.i++;
@@ -808,6 +830,7 @@ function drawStarChart() {
 // stored choice wins; with none, the page follows the OS, live. Choosing what
 // the OS already shows forgets the choice, so the page follows the OS again.
 const THEME_KEY = "magpie.site.theme";
+let themeOverride = store.get(THEME_KEY);
 const osDark = matchMedia("(prefers-color-scheme: dark)");
 const osTheme = () => (osDark.matches ? "dark" : "light");
 function setTheme(t) {
@@ -816,13 +839,13 @@ function setTheme(t) {
 }
 $("theme").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  if (next === osTheme()) store.remove(THEME_KEY);
+  themeOverride = next === osTheme() ? null : next;
+  if (!themeOverride) store.remove(THEME_KEY);
   else store.set(THEME_KEY, next);
   setTheme(next);
 });
 osDark.addEventListener?.("change", () => {
-  const saved = store.get(THEME_KEY);
-  if (saved !== "dark" && saved !== "light") setTheme(osTheme());
+  if (themeOverride !== "dark" && themeOverride !== "light") setTheme(osTheme());
 });
 setTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
 

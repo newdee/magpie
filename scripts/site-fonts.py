@@ -64,6 +64,7 @@ def cut(
     src: Path, out: Path, *, text: str | None = None, unicodes: str | None = None, rename: str | None = None
 ) -> None:
     opts = subset.Options()
+    opts.name_IDs = sorted(set(opts.name_IDs).union(KEPT_IDS))
     opts.flavor = "woff2"
     opts.layout_features = ["*"]
     # keep the source's head.modified, so the same sources always give the same bytes

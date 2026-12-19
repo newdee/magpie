@@ -6,13 +6,9 @@
 //! Windows and Linux go through the `trash` crate (the shell's Recycle Bin;
 //! freedesktop `Trash/info/*.trashinfo`). macOS has no listing API: the items
 //! are read from `~/.Trash` (which needs Full Disk Access) and from
-//! `.Trashes/<uid>` on other disks, and where each came from from the "put
-//! back" records Finder keeps in each Trash's `.DS_Store`. Finder writes those
-//! a while after the move (over 10 s measured on macOS 27) and leaves them
-//! behind when magpie puts an item back, so a record is used only when it is
-//! newer than the item (see [`record_applies`]). An item magpie itself moved
-//! there carries its own note of where it came from, known at once (see
-//! [`STAMP`]).
+//! `.Trashes/<uid>` on other disks. Finder records can outlive an item.
+//! Use them to detect conflicts with Magpie's deletion stamp, never as
+//! independent proof of origin. Otherwise ask for a restore destination.
 
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
@@ -20,8 +16,7 @@ use std::path::{Path, PathBuf};
 /// One item in the bin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BinItem {
-    /// Names the item for restore/purge: the shell's parsing name (Windows),
-    /// the `.trashinfo` path (Linux), the path inside its Trash (macOS).
+    /// Opaque deletion identity, checked again before restore and purge.
     pub id: String,
     /// The name it had before it was deleted.
     pub name: String,
@@ -55,6 +50,27 @@ pub enum Reach {
     Home,
     /// macOS: also `.Trashes/<uid>` on every other mounted disk.
     Every,
+}
+
+/// A bin path can be reused. Include the file identity and deletion metadata
+/// so an action from an old search cannot target a subsequent occupant.
+fn deletion_id(stored: &Path, deleted: i64, name: &str, parent: Option<&str>) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let meta = std::fs::symlink_metadata(stored).ok()?;
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let identity = (meta.created().ok()?, meta.modified().ok()?, meta.len());
+    let fields = (stored.to_str()?, deleted, name, parent, identity);
+    use base64::Engine;
+    Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{fields:?}"))))
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.contains('\0') && Path::new(name).file_name() == Some(std::ffi::OsStr::new(name))
 }
 
 /// Everything in the bin, in no particular order.
@@ -232,29 +248,26 @@ mod platform {
 
     /// Every disk's bin, whatever the reach (no permission prompt here).
     pub fn list(_: Reach) -> Result<Vec<BinItem>> {
-        Ok(crate_list()?.iter().map(item_of).collect())
+        Ok(crate_list()?.iter().filter_map(item_of).collect())
     }
 
-    /// The crate's listing. It panics on a `.trashinfo` line without `=`
-    /// (trash 5.2.9, freedesktop.rs: `split.next().unwrap()`), which would
-    /// take every bin command down with it: an error instead. The root fix
-    /// belongs in the crate.
     fn crate_list() -> Result<Vec<trash::TrashItem>> {
-        match std::panic::catch_unwind(os_limited::list) {
-            Ok(r) => Ok(r?),
-            Err(_) => bail!("the bin holds a record magpie cannot read"),
-        }
+        Ok(os_limited::list()?)
     }
 
-    fn item_of(t: &trash::TrashItem) -> BinItem {
+    fn item_of(t: &trash::TrashItem) -> Option<BinItem> {
         let stored = stored_path(t);
-        BinItem {
-            id: t.id.to_string_lossy().into_owned(),
-            name: true_name(t, &stored),
-            original_dir: Some(t.original_parent.to_string_lossy().into_owned()),
-            deleted: t.time_deleted.max(0),
-            stored: stored.to_string_lossy().into_owned(),
-        }
+        let parent = t.original_parent.to_str()?;
+        t.name.to_str()?;
+        let name = true_name(t, &stored);
+        let deleted = t.time_deleted.max(0);
+        Some(BinItem {
+            id: deletion_id(&stored, deleted, &name, Some(parent))?,
+            name,
+            original_dir: Some(parent.into()),
+            deleted,
+            stored: stored.to_str()?.into(),
+        })
     }
 
     /// The name the item had. On Windows the crate gives the shell's display
@@ -294,7 +307,7 @@ mod platform {
     /// The listed item with this id: an id the bin does not hold is refused,
     /// so a caller can never name an arbitrary file.
     fn find(id: &str) -> Result<trash::TrashItem> {
-        match crate_list()?.into_iter().find(|t| t.id.to_string_lossy() == id) {
+        match crate_list()?.into_iter().find(|t| item_of(t).is_some_and(|it| it.id == id)) {
             Some(t) => Ok(t),
             None => bail!("it is no longer in the Recycle Bin"),
         }
@@ -310,14 +323,20 @@ mod platform {
         std::fs::create_dir_all(&dir)?;
         // the real name, not the display name (see true_name): the move
         // renames the item to exactly this
-        let name = true_name(&item, &stored_path(&item));
+        let stored = stored_path(&item);
+        let name = true_name(&item, &stored);
+        anyhow::ensure!(valid_name(&name), "invalid restore name");
         for _ in 0..RESTORE_TRIES {
             let free = free_name(&dir, &name);
+            find(id)?;
             item.original_parent = dir.clone();
             item.name = free.clone().into();
             match os_limited::restore_all([item.clone()]) {
                 Ok(()) => {
-                    return Ok(Restored { renamed: free != name, path: dir.join(free), left_in_bin: false });
+                    let path = dir.join(free.as_str());
+                    ensure_gone(&stored)?;
+                    std::fs::symlink_metadata(&path)?;
+                    return Ok(Restored { renamed: free != name, path, left_in_bin: false });
                 }
                 Err(trash::Error::RestoreCollision { .. }) => continue,
                 Err(e) => return Err(e.into()),
@@ -347,19 +366,27 @@ mod platform {
 
     #[cfg(windows)]
     pub fn purge(id: &str) -> Result<()> {
-        Ok(os_limited::purge_all([find(id)?])?)
+        let item = find(id)?;
+        let stored = stored_path(&item);
+        os_limited::purge_all([item])?;
+        ensure_gone(&stored)
+    }
+
+    #[cfg(windows)]
+    fn ensure_gone(path: &Path) -> Result<()> {
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+            Ok(_) => bail!("the shell left the item in the Recycle Bin"),
+        }
     }
 
     /// Linux: the item (a folder without write permission too, see
-    /// [`super::remove_tree`]), then its `.trashinfo` record; a record whose
-    /// item is gone already is cleared.
+    /// [`super::remove_tree`]), then its `.trashinfo` record only on success.
     #[cfg(not(windows))]
     pub fn purge(id: &str) -> Result<()> {
         let item = find(id)?;
-        match super::remove_tree(&stored_path(&item)) {
-            Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
-            r => r?,
-        }
+        super::purge_selected(&stored_path(&item), || find(id).map(drop))?;
         std::fs::remove_file(&item.id)?;
         Ok(())
     }
@@ -473,6 +500,7 @@ pub fn drop_stamp(path: &Path) {
 /// whether a copy stayed in the bin (see [`drop_original`]).
 #[cfg(unix)]
 fn move_back(stored: &Path, dir: &Path, name: &str) -> Result<(PathBuf, bool)> {
+    anyhow::ensure!(valid_name(name), "invalid restore name");
     // deepest first: the folders this call makes
     let made: Vec<PathBuf> = dir
         .ancestors()
@@ -497,7 +525,7 @@ fn move_into(stored: &Path, dir: &Path, name: &str) -> Result<(PathBuf, bool)> {
             Ok(left) => return Ok((target, left)),
             // another program took the name since free_name looked
             Err(e) if is_taken(&e) => continue,
-            Err(e) if is_kind(&e, std::io::ErrorKind::CrossesDevices) => return move_with_mv(stored, dir, name),
+            Err(e) if is_kind(&e, std::io::ErrorKind::CrossesDevices) => return copy_across(stored, dir, name),
             Err(e) => return Err(e),
         }
     }
@@ -521,11 +549,8 @@ fn is_taken(e: &anyhow::Error) -> bool {
 /// First the system's rename that fails when the name is taken (one step,
 /// for files, folders and links alike). Where the disk does not offer it: a
 /// file is linked under the new name (which fails when the name is taken)
-/// and unlinked from the bin, anything else is renamed (a folder fails onto
-/// a folder with anything in it, or onto a file); a link, and a file where
-/// links are not supported either (FAT, exFAT), would then replace something
-/// written to that name in the instant since [`free_name`] looked. Across
-/// disks it fails with `CrossesDevices` (see [`move_with_mv`]).
+/// and unlinked from the bin. Otherwise fail closed rather than replacing
+/// an entry created after the destination check.
 #[cfg(unix)]
 fn move_item(from: &Path, to: &Path) -> Result<bool> {
     use std::io::ErrorKind::AlreadyExists;
@@ -541,12 +566,7 @@ fn move_item(from: &Path, to: &Path) -> Result<bool> {
             Err(_) => {} // no links on this disk
         }
     }
-    // the name was free a moment ago (free_name)
-    if std::fs::symlink_metadata(to).is_ok() {
-        return Err(std::io::Error::from(AlreadyExists).into());
-    }
-    std::fs::rename(from, to)?;
-    Ok(false)
+    bail!("this filesystem cannot restore without risking an overwrite")
 }
 
 /// `rename` that fails with `AlreadyExists` instead of replacing: macOS
@@ -594,19 +614,19 @@ fn no_such_rename(e: &std::io::Error) -> bool {
         .is_some_and(|c| [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&c))
 }
 
-/// The system's `mv`: across disks it keeps times, permissions and extended
-/// attributes and knows every kind of file.
+/// Copy first so a failed final placement leaves the original retryable.
 #[cfg(unix)]
-const MV: &str = "/bin/mv";
+fn copy_across(from: &Path, dir: &Path, name: &str) -> Result<(PathBuf, bool)> {
+    copy_then_place(from, dir, name, move_into)
+}
 
-/// Across disks: `mv` into a folder of our own, made empty for this on the
-/// target's disk (nothing there to overwrite), then from there to the next
-/// free name with [`move_into`] (one disk now). Returns where it went and
-/// whether a copy stayed in the bin. A `mv` that fails is left as it is: its
-/// copy may be whole while part of the original is gone already, so nothing
-/// is removed, and the error says where each part is.
 #[cfg(unix)]
-fn move_with_mv(from: &Path, dir: &Path, name: &str) -> Result<(PathBuf, bool)> {
+fn copy_then_place(
+    from: &Path,
+    dir: &Path,
+    name: &str,
+    place: impl FnOnce(&Path, &Path, &str) -> Result<(PathBuf, bool)>,
+) -> Result<(PathBuf, bool)> {
     let stage = (0..RESTORE_TRIES)
         .map(|n| dir.join(format!(".magpie-restore-{}-{n}", std::process::id())))
         .find(|s| std::fs::create_dir(s).is_ok());
@@ -614,22 +634,16 @@ fn move_with_mv(from: &Path, dir: &Path, name: &str) -> Result<(PathBuf, bool)> 
         bail!("could not make a folder to restore through in {}", dir.display());
     };
     let staged = stage.join(name);
-    let out = std::process::Command::new(MV).arg("--").arg(from).arg(&staged).output()?;
-    if !out.status.success() || std::fs::symlink_metadata(&staged).is_err() {
-        bail!(
-            "moving it across disks stopped part way ({}): what was copied is in {}, the rest is in the bin",
-            String::from_utf8_lossy(&out.stderr).trim(),
-            stage.display()
-        );
+    let out = std::process::Command::new("/bin/cp").arg("-a").arg(from).arg(&staged).output()?;
+    if !out.status.success() {
+        bail!("copy failed ({}); staging folder: {}", String::from_utf8_lossy(&out.stderr).trim(), stage.display());
     }
-    // mv removes the original once the copy is whole; what it could not
-    // remove stays there
-    let left = std::fs::symlink_metadata(from).is_ok();
-    let (path, _) = move_into(&staged, dir, name)
-        .map_err(|e| anyhow::anyhow!("{e}; the item is in {}", stage.display()))?;
+    let (path, _) = place(&staged, dir, name)
+        .map_err(|e| anyhow::anyhow!("{e}; original remains in trash, copy in {}", stage.display()))?;
     let _ = std::fs::remove_dir(&stage);
-    Ok((path, left))
+    Ok((path, drop_original(from)))
 }
+
 /// The item is back in full. Returns true when what is left of the original
 /// (all of it, or part of a folder) stays in the bin: not worth failing the
 /// restore for, as a retry would make a second copy; the palette says so.
@@ -642,6 +656,43 @@ fn drop_original(from: &Path) -> bool {
             true
         }
     }
+}
+
+/// Claim the entry before recursive removal. A file manager may reuse the
+/// old path between validation and rename. Never remove a replacement.
+#[cfg(unix)]
+fn purge_selected(path: &Path, revalidate: impl FnOnce() -> Result<()>) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let before = std::fs::symlink_metadata(path)?;
+    revalidate()?;
+    let parent = path.parent().ok_or_else(|| anyhow::anyhow!("missing trash directory"))?;
+    let stage = (0..RESTORE_TRIES)
+        .map(|n| parent.join(format!(".magpie-purge-{}-{n}", std::process::id())))
+        .find(|dir| std::fs::DirBuilder::new().mode(0o700).create(dir).is_ok())
+        .ok_or_else(|| anyhow::anyhow!("cannot reserve a private purge directory"))?;
+    let claimed = stage.join("item");
+    let result = (|| -> Result<()> {
+        rename_no_replace(path, &claimed)?;
+        let removal = (|| -> Result<()> {
+            let after = std::fs::symlink_metadata(&claimed)?;
+            anyhow::ensure!(
+                (before.dev(), before.ino()) == (after.dev(), after.ino()),
+                "the selected trash item changed"
+            );
+            remove_tree(&claimed)
+        })();
+        if let Err(error) = removal {
+            rename_no_replace(&claimed, path).map_err(|e| {
+                anyhow::anyhow!("{error}; could not return the item from {}: {e}", stage.display())
+            })?;
+            return Err(error);
+        }
+        Ok(())
+    })();
+    if let Err(e) = std::fs::remove_dir(&stage) {
+        log::warn!("could not remove purge staging directory: {e}");
+    }
+    result
 }
 
 /// Remove a file, a link or a folder with everything in it. A folder without
@@ -746,7 +797,13 @@ mod platform {
             let stored_name = entry.file_name().to_string_lossy().into_owned();
             // FAT and exFAT keep an item's extended attributes in a "._name"
             // file beside it, which a listing shows: not an item of its own
-            let companion = stored_name.strip_prefix("._").is_some_and(|n| names.contains(n));
+            let companion = stored_name.strip_prefix("._").is_some_and(|n| names.contains(n))
+                && entry.file_type().is_ok_and(|t| t.is_file())
+                && std::fs::File::open(entry.path()).is_ok_and(|mut f| {
+                    use std::io::Read;
+                    let mut magic = [0; 4];
+                    f.read_exact(&mut magic).is_ok() && magic == [0, 5, 22, 7]
+                });
             if stored_name == ".DS_Store" || companion {
                 continue;
             }
@@ -768,19 +825,26 @@ mod platform {
                 .filter(|_| matches!((changed, written), (Some(c), Some(w)) if super::record_applies(c, w)))
                 .cloned();
             // magpie's own note on the item, when it deleted it: about this
-            // item, so it comes first (see STAMP)
+            // item, unless Finder disagrees about its origin (see STAMP)
             let stamp = xattr::get(entry.path(), super::STAMP)
                 .ok()
                 .flatten()
                 .and_then(|b| super::parse_stamp(&b))
                 .filter(|s| changed.is_some_and(|c| super::stamp_applies(s.at, c.0)))
                 .map(|s| super::ds_store::PutBack { dir: s.dir, name: s.name });
-            let back = stamp.or(finder);
+            let back = match (finder, stamp) {
+                (Some(f), Some(s)) if f.dir != s.dir || f.name != s.name => None,
+                // File-wide DS_Store timestamps cannot date a single record.
+                // Require the deletion stamp or ask for a destination.
+                (_, stamp) => stamp.filter(|b| valid_name(&b.name)),
+            };
             let back = back.as_ref();
             let deleted = changed.map_or(0, |c| c.0);
+            let name = back.map_or_else(|| stored_name.clone(), |b| b.name.clone());
+            let Some(id) = deletion_id(&entry.path(), deleted, &name, back.map(|b| b.dir.as_str())) else { continue };
             out.push(BinItem {
-                id: entry.path().to_string_lossy().into_owned(),
-                name: back.map_or_else(|| stored_name.clone(), |b| b.name.clone()),
+                id,
+                name,
                 original_dir: back.map(|b| b.dir.clone()),
                 deleted,
                 stored: entry.path().to_string_lossy().into_owned(),
@@ -810,7 +874,8 @@ mod platform {
     }
 
     pub fn purge(id: &str) -> Result<()> {
-        super::remove_tree(Path::new(&find(id)?.stored))
+        let item = find(id)?;
+        super::purge_selected(Path::new(&item.stored), || find(id).map(drop))
     }
 }
 
@@ -848,11 +913,12 @@ mod windows_record {
             1 => (PATH_AT_V1, MAX_PATH_V1),
             2 => {
                 let n = u32::from_le_bytes(b.get(COUNT_AT_V2..COUNT_AT_V2 + 4)?.try_into().ok()?) as usize;
-                (COUNT_AT_V2 + 4, n.min(MAX_UNITS))
+                if n == 0 || n > MAX_UNITS { return None; }
+                (COUNT_AT_V2 + 4, n)
             }
             _ => return None,
         };
-        let raw = b.get(start..start + units * 2).or_else(|| b.get(start..))?;
+        let raw = b.get(start..start + units * 2)?;
         let wide: Vec<u16> = raw
             .as_chunks::<2>()
             .0
@@ -860,7 +926,8 @@ mod windows_record {
             .map(|c| u16::from_le_bytes(*c))
             .take_while(|&u| u != 0)
             .collect();
-        (!wide.is_empty()).then(|| PathBuf::from(String::from_utf16_lossy(&wide)))
+        if wide.is_empty() || wide.len() == units { return None; }
+        Some(PathBuf::from(String::from_utf16(&wide).ok()?))
     }
 }
 
@@ -965,8 +1032,14 @@ pub(crate) mod ds_store {
         let root_block = block(dsdb?)?;
         let root = r.u32_at(root_block)? as usize;
         let mut out = Vec::new();
-        node(&r, &block, root, 0, &mut out)?;
+        let mut traversal = Traversal { remaining: MAX_RECORDS, seen: Default::default() };
+        node(&r, &block, root, 0, &mut traversal, &mut out)?;
         Some(out)
+    }
+
+    struct Traversal {
+        remaining: usize,
+        seen: std::collections::HashSet<usize>,
     }
 
     fn node(
@@ -974,28 +1047,28 @@ pub(crate) mod ds_store {
         block: &dyn Fn(usize) -> Option<usize>,
         id: usize,
         depth: usize,
+        traversal: &mut Traversal,
         out: &mut Vec<(String, [u8; 4], String)>,
     ) -> Option<()> {
         if depth > MAX_DEPTH {
             return None;
         }
         let mut at = block(id)?;
+        if !traversal.seen.insert(at) { return None; }
         let right = r.u32_at(at)? as usize;
         let count = r.u32_at(at + 4)? as usize;
         at += 8;
+        traversal.remaining = traversal.remaining.checked_sub(count.checked_add(1)?)?;
         for _ in 0..count {
-            if out.len() >= MAX_RECORDS {
-                return Some(());
-            }
             if right != 0 {
                 let child = r.u32_at(at)? as usize;
                 at += 4;
-                node(r, block, child, depth + 1, out)?;
+                node(r, block, child, depth + 1, traversal, out)?;
             }
             at = record(r, at, out)?;
         }
         if right != 0 {
-            node(r, block, right, depth + 1, out)?;
+            node(r, block, right, depth + 1, traversal, out)?;
         }
         Some(())
     }
@@ -1174,6 +1247,43 @@ mod tests {
         b
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn purge_refuses_an_entry_swapped_after_lookup() {
+        let dir = std::env::temp_dir().join(format!("magpie-swap-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("item");
+        let saved = dir.join("saved");
+        std::fs::write(&path, "selected").unwrap();
+        let result = purge_selected(&path, || {
+            std::fs::rename(&path, &saved)?;
+            std::fs::write(&path, "replacement")?;
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "selected");
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(saved).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn stale_bin_selection_does_not_match_a_reused_path() {
+        let path = std::env::current_exe().unwrap();
+        let id = deletion_id(&path, 1, "a", Some("dir")).unwrap();
+        assert_ne!(Some(&id), deletion_id(&path, 2, "a", Some("dir")).as_ref());
+        assert_ne!(Some(&id), deletion_id(&path, 1, "b", Some("dir")).as_ref());
+    }
+
+    #[test]
+    fn restore_names_are_single_components() {
+        assert!(valid_name("notes.txt"));
+        for bad in ["", ".", "..", "/etc/file", "../file", "sub/name", "bad\0name"] {
+            assert!(!valid_name(bad));
+        }
+    }
+
     #[test]
     fn windows_records_give_the_real_name() {
         // whole paths compared: a `\` path has no file name on macOS or Linux
@@ -1184,7 +1294,7 @@ mod tests {
         assert!(windows_record::original_path(&record(3, "x")).is_none());
         let good = record(2, r"C:\x.txt");
         for n in 0..good.len() {
-            let _ = windows_record::original_path(&good[..n]);
+            assert!(windows_record::original_path(&good[..n]).is_none());
         }
         assert!(windows_record::original_path(&[]).is_none());
     }
@@ -1305,7 +1415,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn mv_puts_it_back_under_the_next_free_name_and_purge_opens_locked_folders() {
+    fn copy_puts_it_back_under_the_next_free_name_and_purge_opens_locked_folders() {
         use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("magpie-mv-{}", std::process::id()));
         let src = base.join("bin/item");
@@ -1314,15 +1424,23 @@ mod tests {
         std::fs::create_dir_all(base.join("dest/item")).unwrap();
         std::fs::write(base.join("dest/item/theirs"), "theirs").unwrap();
         // the name is taken: through the stage to "item (2)", the stage gone
-        let (path, left) = move_with_mv(&src, &base.join("dest"), "item").unwrap();
+        let (path, left) = copy_across(&src, &base.join("dest"), "item").unwrap();
         assert_eq!(path, base.join("dest/item (2)"));
         assert!(!left && !src.exists());
         assert_eq!(std::fs::read_to_string(path.join("locked/a.txt")).unwrap(), "a");
         assert_eq!(std::fs::read_to_string(base.join("dest/item/theirs")).unwrap(), "theirs");
         let staged = std::fs::read_dir(base.join("dest")).unwrap().flatten();
         assert!(staged.into_iter().all(|e| !e.file_name().to_string_lossy().starts_with(".magpie-restore")));
-        // a mv that fails leaves its stage and names it
-        let e = move_with_mv(&base.join("bin/not-there"), &base.join("dest"), "x").unwrap_err();
+        let retry = base.join("bin/retry");
+        std::fs::write(&retry, "keep").unwrap();
+        let result = copy_then_place(&retry, &base.join("dest"), "retry", |staged, _, _| {
+            assert_eq!(std::fs::read_to_string(staged).unwrap(), "keep");
+            bail!("simulated placement failure")
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(retry).unwrap(), "keep");
+        // a copy that fails leaves its stage and names it
+        let e = copy_across(&base.join("bin/not-there"), &base.join("dest"), "x").unwrap_err();
         assert!(e.to_string().contains(".magpie-restore"), "{e}");
         // a folder without write permission is removed for its owner
         std::fs::set_permissions(path.join("locked"), std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -1337,7 +1455,7 @@ mod tests {
         let trash = std::env::temp_dir().join(format!("magpie-list-one-{}", std::process::id()));
         std::fs::create_dir_all(&trash).unwrap();
         std::fs::write(trash.join("x.txt"), "x").unwrap();
-        std::fs::write(trash.join("._x.txt"), "attributes").unwrap();
+        std::fs::write(trash.join("._x.txt"), [0, 5, 22, 7]).unwrap();
         std::fs::write(trash.join("._lone"), "a name of its own").unwrap();
         let now = chrono::Utc::now().timestamp();
         xattr::set(trash.join("x.txt"), STAMP, &stamp_bytes(now, "/Users/me/Notes", "x.txt")).unwrap();
