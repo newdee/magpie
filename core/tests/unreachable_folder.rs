@@ -235,3 +235,28 @@ fn a_readable_mountpoint_on_another_device_keeps_the_index() {
     assert!(files::clear_folder_files(&conn, id).is_err());
     std::fs::remove_dir_all(base).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn upgrade_does_not_trust_an_empty_mountpoint() {
+    let base = scratch("upgrade");
+    let share = base.join("share");
+    let conn = db::open_in_memory().unwrap();
+    let id = files::add_folder(&conn, &share.to_string_lossy()).unwrap();
+    files::index_folders(&conn, |_| {}).unwrap();
+    let key = format!("folder_device_{id}");
+    conn.execute("DELETE FROM meta WHERE key = ?1", [&key]).unwrap();
+    let away = base.join("unmounted");
+    std::fs::rename(&share, &away).unwrap();
+    std::fs::create_dir(&share).unwrap();
+    assert!(files::clear_folder_files(&conn, id).is_err());
+    assert_eq!(files::index_folders(&conn, |_| {}).unwrap().removed, 0);
+    assert_eq!(indexed(&conn), (2, true));
+    assert_eq!(db::meta_get(&conn, &key).unwrap(), None);
+    std::fs::remove_dir(&share).unwrap();
+    std::fs::rename(away, &share).unwrap();
+    files::index_folders(&conn, |_| {}).unwrap();
+    assert_eq!(indexed(&conn), (2, false));
+    assert!(db::meta_get(&conn, &key).unwrap().is_some());
+    std::fs::remove_dir_all(base).unwrap();
+}

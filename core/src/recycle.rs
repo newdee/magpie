@@ -627,21 +627,50 @@ fn copy_then_place(
     name: &str,
     place: impl FnOnce(&Path, &Path, &str) -> Result<(PathBuf, bool)>,
 ) -> Result<(PathBuf, bool)> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let source = std::fs::symlink_metadata(from)?;
     let stage = (0..RESTORE_TRIES)
-        .map(|n| dir.join(format!(".magpie-restore-{}-{n}", std::process::id())))
-        .find(|s| std::fs::create_dir(s).is_ok());
-    let Some(stage) = stage else {
-        bail!("could not make a folder to restore through in {}", dir.display());
-    };
+        .map(|_| dir.join(format!(".magpie-restore-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))))
+        .find(|s| std::fs::DirBuilder::new().mode(0o700).create(s).is_ok())
+        .ok_or_else(|| anyhow::anyhow!("cannot stage a restore in {}", dir.display()))?;
     let staged = stage.join(name);
-    let out = std::process::Command::new("/bin/cp").arg("-a").arg(from).arg(&staged).output()?;
-    if !out.status.success() {
-        bail!("copy failed ({}); staging folder: {}", String::from_utf8_lossy(&out.stderr).trim(), stage.display());
+    let result = (|| -> Result<PathBuf> {
+        let out = std::process::Command::new("/bin/cp").arg("-a").arg(from).arg(&staged).output()?;
+        if !out.status.success() {
+            bail!("copy failed ({})", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(place(&staged, dir, name)?.0)
+    })();
+    let path = match result {
+        Ok(path) => path,
+        Err(error) => {
+            if let Err(e) = remove_tree(&stage) {
+                bail!("{error}; failed to clean {}: {e}", stage.display());
+            }
+            return Err(error);
+        }
+    };
+    if let Err(e) = remove_tree(&stage) {
+        log::warn!("restore stage retained at {}: {e}", stage.display());
     }
-    let (path, _) = place(&staged, dir, name)
-        .map_err(|e| anyhow::anyhow!("{e}; original remains in trash, copy in {}", stage.display()))?;
-    let _ = std::fs::remove_dir(&stage);
-    Ok((path, drop_original(from)))
+    // Recheck the pre-copy identity before claiming the source. The claim
+    // also checks the inode after rename, closing the lookup/removal race.
+    let cleanup = purge_selected(from, || {
+        let now = std::fs::symlink_metadata(from)?;
+        anyhow::ensure!(
+            (source.dev(), source.ino(), source.ctime(), source.ctime_nsec())
+                == (now.dev(), now.ino(), now.ctime(), now.ctime_nsec()),
+            "source changed during restore"
+        );
+        Ok(())
+    });
+    if let Err(e) = cleanup {
+        log::warn!("restored but could not remove the bin source: {e}");
+        return Ok((path, true));
+    }
+    Ok((path, false))
 }
 
 /// The item is back in full. Returns true when what is left of the original
@@ -1438,10 +1467,22 @@ mod tests {
             bail!("simulated placement failure")
         });
         assert!(result.is_err());
-        assert_eq!(std::fs::read_to_string(retry).unwrap(), "keep");
-        // a copy that fails leaves its stage and names it
-        let e = copy_across(&base.join("bin/not-there"), &base.join("dest"), "x").unwrap_err();
-        assert!(e.to_string().contains(".magpie-restore"), "{e}");
+        assert_eq!(std::fs::read_to_string(&retry).unwrap(), "keep");
+        let dest = base.join("dest");
+        assert!(std::fs::read_dir(&dest).unwrap().flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with(".magpie-restore")));
+        let (restored, left) = copy_across(&retry, &dest, "retry").unwrap();
+        assert!(!left);
+        assert_eq!(std::fs::read_to_string(restored).unwrap(), "keep");
+        std::fs::write(&retry, "old").unwrap();
+        let (_, left) = copy_then_place(&retry, &dest, "swap", |staged, dir, name| {
+            std::fs::rename(&retry, base.join("saved")).unwrap();
+            std::fs::write(&retry, "replacement").unwrap();
+            move_into(staged, dir, name)
+        }).unwrap();
+        assert!(left);
+        assert_eq!(std::fs::read_to_string(&retry).unwrap(), "replacement");
+        assert!(copy_across(&base.join("bin/not-there"), &dest, "x").is_err());
         // a folder without write permission is removed for its owner
         std::fs::set_permissions(path.join("locked"), std::fs::Permissions::from_mode(0o555)).unwrap();
         remove_tree(&path).unwrap();

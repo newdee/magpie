@@ -204,6 +204,26 @@ fn same_volume(conn: &Connection, id: i64, root: &Path) -> Result<bool> {
         if let Some(expected) = crate::db::meta_get(conn, &key)? {
             return Ok(expected == current);
         }
+        // An upgrade can first see an empty mountpoint underneath an offline
+        // share. Require evidence from the old index before trusting the device.
+        let mut stmt = conn.prepare("SELECT path, size FROM files WHERE folder_id = ?1")?;
+        let mut rows = stmt.query([id])?;
+        let mut populated = false;
+        let mut matched = false;
+        while let Some(row) = rows.next()? {
+            populated = true;
+            let path: String = row.get(0)?;
+            let size: i64 = row.get(1)?;
+            if std::fs::symlink_metadata(path).is_ok_and(|m| {
+                m.is_file() && m.dev() == meta.dev() && m.len() as i64 == size
+            }) {
+                matched = true;
+                break;
+            }
+        }
+        if populated && !matched {
+            return Ok(false);
+        }
         crate::db::meta_set(conn, &key, &current)?;
     }
     #[cfg(not(target_os = "linux"))]
