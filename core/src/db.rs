@@ -407,6 +407,8 @@ fn migrate_steps(conn: &Connection) -> Result<()> {
         )?;
     }
     conn.execute("CREATE INDEX IF NOT EXISTS idx_files_changed ON files(changed)", [])?;
+    // the last full walk could not open the folder (files::index_folders)
+    ensure_column(conn, "folders", "unreachable", "INTEGER NOT NULL DEFAULT 0")?;
     // web preview details (#13): the earliest visit a browser still keeps,
     // and the page summary Firefox records; filled by the next history sync
     ensure_column(conn, "history", "first_visit", "INTEGER")?;
@@ -438,6 +440,26 @@ fn migrate_steps(conn: &Connection) -> Result<()> {
         );
         "#,
     )?;
+    repair_unc_folders(conn)?;
+    Ok(())
+}
+
+/// Folders added from a network share before issue #29 was fixed were
+/// stored as `UNC\server\share\..`: the verbatim `\\?\UNC\` with only `\\?\`
+/// cut off, a relative path that walks no files. Give them back their
+/// `\\server\share\..` form; the next walk fills them in. Should that path be
+/// in the list already, the broken row goes (it never held a file).
+fn repair_unc_folders(conn: &Connection) -> Result<()> {
+    const BROKEN: &str = "substr(path, 1, 4) = 'UNC\\'";
+    conn.execute(
+        &format!("UPDATE OR IGNORE folders SET path = '\\\\' || substr(path, 5) WHERE {BROKEN}"),
+        [],
+    )?;
+    conn.execute(
+        &format!("DELETE FROM files WHERE folder_id IN (SELECT id FROM folders WHERE {BROKEN})"),
+        [],
+    )?;
+    conn.execute(&format!("DELETE FROM folders WHERE {BROKEN}"), [])?;
     Ok(())
 }
 
@@ -947,6 +969,42 @@ mod tests {
         }
         assert_eq!(schema_version(&first), before, "an open changed the schema");
         drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #29: folders stored as `UNC\server\share` get their
+    /// `\\server\share` form back on the next open; a broken row whose
+    /// repaired path is listed already goes, with its files; other folders
+    /// stay as they were.
+    #[test]
+    fn broken_unc_folders_are_repaired_on_open() {
+        let dir = std::env::temp_dir().join(format!("magpie-unc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("t.db");
+        let conn = open(&path).unwrap();
+        conn.execute_batch(
+            r"INSERT INTO folders(path) VALUES ('UNC\nas\share\docs'), ('UNC\nas\music'),
+                  ('\\nas\music'), ('C:\Users\a'), ('/Volumes/share');
+              INSERT INTO files(folder_id, path, name, size, mtime)
+                  SELECT id, 'UNC\nas\music\x.mp3', 'x.mp3', 1, 1 FROM folders WHERE path = 'UNC\nas\music';",
+        )
+        .unwrap();
+        drop(conn);
+        let conn = open(&path).unwrap();
+        let mut folders: Vec<String> = conn
+            .prepare("SELECT path FROM folders ORDER BY path")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        folders.sort();
+        let mut want = vec![r"/Volumes/share", r"C:\Users\a", r"\\nas\music", r"\\nas\share\docs"];
+        want.sort();
+        assert_eq!(folders, want);
+        let files: i64 = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0)).unwrap();
+        assert_eq!(files, 0, "the broken duplicate's file went with it");
+        drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

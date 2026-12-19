@@ -114,6 +114,9 @@ pub struct FolderInfo {
     pub id: i64,
     pub path: String,
     pub file_count: i64,
+    /// The last full walk could not open the folder (a share offline, a
+    /// drive not mounted): its files are kept as they were, not removed.
+    pub unreachable: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,21 +139,34 @@ pub struct IndexReport {
     pub scanned: usize,
     pub indexed: usize,
     pub removed: usize,
+    /// Registered folders the walk could not open; their rows were kept.
+    pub unreachable: Vec<String>,
 }
 
 // ---------- folder management ----------
 
 pub fn add_folder(conn: &Connection, path: &str) -> Result<i64> {
+    register_folder(conn, &canonical_dir(path)?)
+}
+
+/// The form the folder list stores a picked folder in; an error when it is
+/// not a directory. File system only, and slow on a share that does not
+/// answer (tens of seconds): call it before taking a lock others wait on.
+pub fn canonical_dir(path: &str) -> Result<String> {
     let p = Path::new(path);
     if !p.is_dir() {
         bail!("not a directory: {path}");
     }
-    let canonical = dunce_canonicalize(p)?;
+    dunce_canonicalize(p)
+}
+
+/// Register a folder already in [`canonical_dir`] form. Database only.
+pub fn register_folder(conn: &Connection, canonical: &str) -> Result<i64> {
     // nesting guard: overlapping roots would scan files twice and make
     // folder ownership ambiguous
     for existing in list_folders(conn)? {
         let ex = Path::new(&existing.path);
-        let new = Path::new(&canonical);
+        let new = Path::new(canonical);
         if new == ex {
             return Ok(existing.id); // exact duplicate: no-op
         }
@@ -166,19 +182,39 @@ pub fn add_folder(conn: &Connection, path: &str) -> Result<i64> {
     }
     conn.execute(
         "INSERT OR IGNORE INTO folders(path) VALUES (?1)",
-        [canonical.as_str()],
+        [canonical],
     )?;
     Ok(conn.query_row(
         "SELECT id FROM folders WHERE path = ?1",
-        [canonical.as_str()],
+        [canonical],
         |r| r.get(0),
     )?)
 }
 
 /// Wipe one folder's files (FTS via triggers, vectors via FK cascade) so the
-/// next index pass rebuilds it from scratch.
+/// next index pass rebuilds it from scratch. Refused while the folder cannot
+/// be opened: the pass could not rebuild it, and the files kept for it would
+/// be lost.
 pub fn clear_folder_files(conn: &Connection, folder_id: i64) -> Result<()> {
+    let Some(path) = conn
+        .query_row("SELECT path FROM folders WHERE id = ?1", [folder_id], |r| r.get::<_, String>(0))
+        .optional()?
+    else {
+        return Ok(()); // removed meanwhile: nothing to wipe, as before
+    };
+    if !can_open(Path::new(&path)) {
+        bail!("cannot open {path} now (a share offline or a drive not connected); rebuild it once it is back");
+    }
     conn.execute("DELETE FROM files WHERE folder_id = ?1", [folder_id])?;
+    Ok(())
+}
+
+/// Make the next walk read every indexed file again (the size cap changed):
+/// a file is read when its mtime differs from the index's, and none is -1.
+/// Rows stay, so a folder that cannot be opened now keeps its files and is
+/// read again once it is back; vectors are redone only where the text changed.
+pub fn reread_all(conn: &Connection) -> Result<()> {
+    conn.execute("UPDATE files SET mtime = -1", [])?;
     Ok(())
 }
 
@@ -188,11 +224,34 @@ pub fn canonical_path(p: &Path) -> Option<String> {
     dunce_canonicalize(p).ok()
 }
 
-/// Canonicalize without Windows `\\?\` prefix noise.
+/// Canonicalize, then drop the Windows verbatim prefix where an ordinary
+/// path says the same thing (see [`without_verbatim`]).
 fn dunce_canonicalize(p: &Path) -> Result<String> {
     let c = p.canonicalize()?;
-    let s = c.to_string_lossy().to_string();
-    Ok(s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s))
+    Ok(without_verbatim(&c.to_string_lossy()))
+}
+
+/// The ordinary form of a Windows verbatim path, still absolute:
+/// `\\?\C:\x` -> `C:\x`, and `\\?\UNC\server\share\x` -> `\\server\share\x`
+/// (a mapped network drive, SMB, NFS, WebDAV or a network-mode mount,
+/// canonicalizes to the UNC form). Any other verbatim path, such as a
+/// volume GUID path, has no shorter absolute form and stays as it is.
+/// Cutting `\\?\` alone turned the UNC form into the relative `UNC\server\..`,
+/// which walked no files (issue #29).
+fn without_verbatim(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if is_drive_path(rest) => rest.to_string(),
+        _ => s.to_string(),
+    }
+}
+
+/// `C:` or `C:\...`: a drive letter path.
+fn is_drive_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\')
 }
 
 /// Move a file to the OS trash (Recycle Bin, Finder's Trash, the freedesktop
@@ -241,7 +300,7 @@ pub fn remove_folder(conn: &Connection, folder_id: i64) -> Result<()> {
 
 pub fn list_folders(conn: &Connection) -> Result<Vec<FolderInfo>> {
     let mut stmt = conn.prepare(
-        "SELECT f.id, f.path, COUNT(fi.id) FROM folders f
+        "SELECT f.id, f.path, COUNT(fi.id), f.unreachable FROM folders f
          LEFT JOIN files fi ON fi.folder_id = f.id
          GROUP BY f.id ORDER BY f.path",
     )?;
@@ -251,6 +310,7 @@ pub fn list_folders(conn: &Connection) -> Result<Vec<FolderInfo>> {
                 id: r.get(0)?,
                 path: r.get(1)?,
                 file_count: r.get(2)?,
+                unreachable: r.get::<_, i64>(3)? != 0,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -285,6 +345,10 @@ struct Scan<'a> {
     /// Each folder's own ignore rules (.gitignore, .git/info/exclude), read
     /// once per scan: a change batch asks about the same folders many times.
     ignores: HashMap<PathBuf, Option<ignore::gitignore::Gitignore>>,
+    /// Places this scan could not read for a reason other than "not there"
+    /// (a share gone offline, a drive unplugged, access denied): what the
+    /// index has under them is kept, since nothing says it is gone.
+    unread: Vec<PathBuf>,
 }
 
 impl<'a> Scan<'a> {
@@ -323,6 +387,7 @@ impl<'a> Scan<'a> {
             seen: HashSet::new(),
             report: IndexReport::default(),
             ignores: HashMap::new(),
+            unread: Vec::new(),
         })
     }
 
@@ -356,12 +421,33 @@ impl<'a> Scan<'a> {
                     && crate::worktree::is_shadowed(e.path(), &roots))
             })
             .build();
-        for entry in walker.flatten() {
+        for item in walker {
+            let entry = match item {
+                Ok(entry) => entry,
+                Err(e) => {
+                    // a folder deleted mid-walk is gone; any other failure
+                    // only means this walk could not look
+                    let missing = e.io_error().is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound);
+                    if let (false, Some(p)) = (missing, error_path(&e)) {
+                        self.unread.push(p.to_path_buf());
+                    }
+                    continue;
+                }
+            };
             let Some(ft) = entry.file_type() else { continue };
             if !ft.is_file() {
                 continue;
             }
-            let Ok(meta) = entry.metadata() else { continue };
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(e) => {
+                    // as for a folder: only "not there" means gone
+                    if e.io_error().is_none_or(|io| io.kind() != std::io::ErrorKind::NotFound) {
+                        self.unread.push(entry.path().to_path_buf());
+                    }
+                    continue;
+                }
+            };
             self.report.scanned += 1;
             if self.report.scanned.is_multiple_of(200) {
                 progress(self.report.scanned);
@@ -417,7 +503,11 @@ impl<'a> Scan<'a> {
         let stale: Vec<i64> = self
             .known
             .iter()
-            .filter(|(p, _)| !self.seen.contains(p.as_str()) && covered(p))
+            .filter(|(p, _)| {
+                !self.seen.contains(p.as_str())
+                    && covered(p)
+                    && !self.unread.iter().any(|u| Path::new(p).starts_with(u))
+            })
             .map(|(_, (id, _, _))| *id)
             .collect();
         for id in &stale {
@@ -511,12 +601,45 @@ pub fn index_folders(
 ) -> Result<IndexReport> {
     let mut scan = Scan::new(conn)?;
     for folder in scan.folders.clone() {
-        scan.walk(folder.id, Path::new(&folder.path), None, &mut progress)?;
+        let root = Path::new(&folder.path);
+        // a folder that cannot be opened (or stopped answering during the
+        // walk) is unreachable, not empty: an offline share or an unmounted
+        // drive keeps its files until the user removes the folder
+        let reachable = can_open(root) && {
+            scan.walk(folder.id, root, None, &mut progress)?;
+            can_open(root)
+        };
+        if !reachable {
+            scan.unread.push(root.to_path_buf());
+            scan.report.unreachable.push(folder.path.clone());
+        }
+        if folder.unreachable != !reachable {
+            // written only when it changed, not on every pass
+            conn.execute(
+                "UPDATE folders SET unreachable = ?1 WHERE id = ?2",
+                params![!reachable as i64, folder.id],
+            )?;
+        }
     }
     // prune files that vanished from disk (or whose folder was removed)
     scan.prune(|_| true)?;
     progress(scan.report.scanned);
     Ok(scan.report)
+}
+
+/// Can the folder be listed right now? An offline share, a disconnected
+/// mapped drive or an unmounted volume cannot.
+fn can_open(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok()
+}
+
+/// The path an error from the walker is about, if it names one.
+fn error_path(e: &ignore::Error) -> Option<&Path> {
+    match e {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => error_path(err),
+        _ => None,
+    }
 }
 
 /// Re-index only what a file watcher reported, with the full walk's rules:
@@ -535,6 +658,7 @@ pub fn index_changed(
     let mut trees: Vec<(i64, PathBuf)> = Vec::new();
     let mut dirs: Vec<(i64, PathBuf)> = Vec::new();
     let mut gone: Vec<PathBuf> = Vec::new();
+    let mut root_open: HashMap<PathBuf, bool> = HashMap::new();
     for p in paths {
         let Some(folder) = scan.folder_of(p) else { continue };
         let (fid, root) = (folder.id, PathBuf::from(&folder.path));
@@ -544,6 +668,14 @@ pub fn index_changed(
         match std::fs::metadata(p) {
             Ok(m) if m.is_dir() => trees.push((fid, p.clone())),
             Ok(_) => dirs.push((fid, p.parent().map(Path::to_path_buf).unwrap_or(root))),
+            // gone only when the OS says so and its folder still answers;
+            // any other failure (the share went offline) says nothing
+            Err(e)
+                if e.kind() != std::io::ErrorKind::NotFound
+                    || !*root_open.entry(root.clone()).or_insert_with(|| can_open(&root)) =>
+            {
+                continue
+            }
             Err(_) => {
                 gone.push(p.clone());
                 // a rename shows up as the old name gone: the parent is
@@ -2086,6 +2218,55 @@ mod tests {
         add_folder(&conn2, child.to_str().unwrap()).unwrap();
         let err = add_folder(&conn2, tmp.to_str().unwrap()).unwrap_err();
         assert!(err.to_string().contains("remove that one first"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn verbatim_prefixes_leave_an_absolute_path() {
+        assert_eq!(without_verbatim(r"\\?\C:\Users\a"), r"C:\Users\a");
+        assert_eq!(without_verbatim(r"\\?\D:\"), r"D:\");
+        assert_eq!(without_verbatim(r"\\?\UNC\nas\share\docs"), r"\\nas\share\docs");
+        assert_eq!(without_verbatim(r"\\?\UNC\10.0.0.2\share"), r"\\10.0.0.2\share");
+        // no shorter absolute form: kept whole, never cut to a relative path
+        let guid = r"\\?\Volume{0b1c2d3e-0000-0000-0000-100000000000}\x";
+        assert_eq!(without_verbatim(guid), guid);
+        // already ordinary paths pass through
+        for p in [r"C:\x", r"\\nas\share\x", "/Volumes/share/x", "/mnt/nfs"] {
+            assert_eq!(without_verbatim(p), p);
+        }
+    }
+
+    /// Issue #29: a folder on a network share (here the machine's own admin
+    /// share, `\\localhost\C$`) is stored as `\\server\share\..` and its
+    /// files are found, as for a mapped network drive.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_on_a_network_share_is_indexed() {
+        let tmp = std::env::temp_dir().join(format!("sr-unc-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("sub")).unwrap();
+        std::fs::write(tmp.join("a.txt"), "on the share").unwrap();
+        std::fs::write(tmp.join("sub").join("b.txt"), "deeper").unwrap();
+        let local = without_verbatim(&tmp.canonicalize().unwrap().to_string_lossy());
+        let (drive, rest) = local.split_once(":\\").unwrap();
+        let unc = format!(r"\\localhost\{drive}$\{rest}");
+        if !Path::new(&unc).is_dir() {
+            eprintln!("SKIPPED: admin share {unc} is not reachable on this machine");
+            let _ = std::fs::remove_dir_all(&tmp);
+            return;
+        }
+        let conn = open_in_memory().unwrap();
+        add_folder(&conn, &unc).unwrap();
+        let stored = list_folders(&conn).unwrap()[0].path.clone();
+        assert!(stored.starts_with(r"\\localhost\"), "stored as {stored}");
+        let report = index_folders(&conn, |_| {}).unwrap();
+        assert_eq!(report.scanned, 2);
+        assert_eq!(list_folders(&conn).unwrap()[0].file_count, 2);
+        let file = Path::new(&stored).join("sub").join("b.txt");
+        assert!(path_is_allowed(&conn, &file.to_string_lossy()).unwrap());
+        // a change the watcher reports under the share is taken in
+        std::fs::write(tmp.join("sub").join("c.txt"), "new").unwrap();
+        let changed = index_changed(&conn, &[Path::new(&stored).join("sub").join("c.txt")], |_| {}).unwrap();
+        assert_eq!(changed.indexed, 1);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

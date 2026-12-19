@@ -302,6 +302,9 @@ const ZH: Record<string, string> = {
   "The folder list failed to load — please report this with the error below.":
     "文件夹列表加载失败 — 请附下方错误反馈。",
   "Rebuild this folder's index from scratch": "从零重建该文件夹的索引",
+  "Unreachable": "无法访问",
+  "Could not open this folder at the last scan (offline share or unplugged drive). Its files stay searchable; the next scan updates them once it is back.":
+    "上次扫描时打不开这个文件夹（网络共享离线，或硬盘没有接上）。它的文件仍然可以搜索；恢复连接后，下一次扫描会更新它们。",
   "Remove from index": "从索引中移除",
   "Max file size": "文件大小上限",
   "Video shot search": "视频镜头搜索",

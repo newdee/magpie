@@ -269,8 +269,9 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
     }))
 }
 
-/// Change the file-size cap (MB, 0 = unlimited) and rebuild the local index:
+/// Change the file-size cap (MB, 0 = unlimited) and read every file again:
 /// mtime-based increments would miss files the old cap truncated or skipped.
+/// The rows stay (files::reread_all), so an offline folder loses nothing.
 #[tauri::command]
 pub(crate) async fn set_max_file_mb(
     app: AppHandle,
@@ -283,7 +284,7 @@ pub(crate) async fn set_max_file_mb(
     {
         let conn = state.db.lock().await;
         db::meta_set(&conn, "max_file_mb", &mb.to_string()).map_err(err_str)?;
-        conn.execute("DELETE FROM files", []).map_err(err_str)?;
+        files::reread_all(&conn).map_err(err_str)?;
     }
     spawn_local_index(app);
     Ok(())

@@ -2140,6 +2140,14 @@ input.query:active {
   text-align: right;
 }
 
+/* the last walk could not open it: its files are kept, so say why the
+   count does not move */
+.folder-unreachable {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--error);
+}
+
 .folder-remove {
   flex-shrink: 0;
   background: none;

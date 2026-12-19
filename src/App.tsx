@@ -471,6 +471,8 @@ interface FolderInfo {
   id: number;
   path: string;
   file_count: number;
+  /** the last full walk could not open it; its files were kept */
+  unreachable?: boolean;
 }
 
 /// What a launch asked for on the command line (src-tauri/src/cli.rs).
@@ -5578,6 +5580,14 @@ export default function App() {
                             <span className="folder-path" title={f.path}>
                               {f.path}
                             </span>
+                            {f.unreachable && (
+                              <span
+                                className="folder-unreachable"
+                                title={t("Could not open this folder at the last scan (offline share or unplugged drive). Its files stay searchable; the next scan updates them once it is back.")}
+                              >
+                                {t("Unreachable")}
+                              </span>
+                            )}
                             <span className="folder-count">{f.file_count}</span>
                             <button
                               className="folder-remove"
