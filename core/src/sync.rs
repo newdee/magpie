@@ -98,6 +98,7 @@ pub async fn sync(
             Ok(ReadmeResult::Missing) => {
                 db::set_readme(conn, id, None, None, Some(&marker))?;
             }
+            Err(e) if crate::github::is_token_rejected(&e) => return Err(e),
             Err(_) => {
                 // transient failure: leave state untouched so the next sync retries
                 report.readme_errors += 1;

@@ -136,6 +136,49 @@ export function setTodayLineEnabled(on: boolean): void {
   }
 }
 
+// ---------- the faint icon behind the head, and where the scopes sit (#10) ----------
+
+/** The key predates the background icon: it once turned the tab icons off. */
+export const BG_ICON_KEY = "magpie.tabicons";
+
+/** On unless turned off. */
+export function bgIconEnabled(): boolean {
+  try {
+    return localStorage.getItem(BG_ICON_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setBgIconEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(BG_ICON_KEY, on ? "1" : "0");
+  } catch {
+    /* the choice just won't persist */
+  }
+}
+
+/** "row": the scopes share the tab row, and go under the search box when
+ *  the row is too narrow for both; "under": always under the search box. */
+export type ScopePlace = "row" | "under";
+export const SCOPE_PLACE_KEY = "magpie.scopeplace";
+
+export function scopePlace(): ScopePlace {
+  try {
+    return localStorage.getItem(SCOPE_PLACE_KEY) === "under" ? "under" : "row";
+  } catch {
+    return "row";
+  }
+}
+
+export function setScopePlace(place: ScopePlace): void {
+  try {
+    localStorage.setItem(SCOPE_PLACE_KEY, place);
+  } catch {
+    /* the choice just won't persist */
+  }
+}
+
 /** Today, as the empty search box shows it on its right (today_line in
  *  chinese_calendar.rs): the date and weekday, and in a Chinese interface the
  *  Chinese-calendar day with its festival or the solar term that begins. */
@@ -164,6 +207,7 @@ export const TIPS_KEY = "magpie.tips";
  * doubles as the i18n key (translated in i18n.ts like everything else). */
 export const TIPS: string[] = [
   "Ctrl+P pins a clip — it sorts first and never gets pruned",
+  "Ctrl+Delete deletes the selected clips (⌘⌫ on a Mac); Settings → Clipboard → Clear history empties it all",
   "The query box is a calculator: 3*(5+2)^2 — Enter copies the answer",
   "Type : then a keyword to find emoji — :fire or :火",
   "gh magpie searches GitHub straight from the box — prefixes are editable in settings",

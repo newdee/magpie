@@ -1,6 +1,7 @@
+import { runConfirmedAction } from "./confirmed-action";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -24,9 +25,18 @@ import {
   setRecallEnabled,
   todayLineEnabled,
   setTodayLineEnabled,
+  bgIconEnabled,
+  setBgIconEnabled,
+  scopePlace,
+  SCOPE_PLACE_KEY,
+  setScopePlace,
+  type ScopePlace,
   todayText,
   type TodayLine,
 } from "./extras";
+import { DEFAULT_THEME, THEME_GROUPS, THEME_LABEL, isTheme, type Theme } from "./themes";
+import { auroraTokens, hourOfDay } from "./aurora";
+import { TabIcon } from "./icons";
 import { currentLang, loadLangPref, resolveLang, setLang, t, tf, type LangPref } from "./i18n";
 import "./App.css";
 
@@ -313,7 +323,45 @@ type Hit =
   | WorkspaceHit
   | ScriptHit
   | FolderHit
-  | NoteHit;
+  | NoteHit
+  | BinHit
+  | BinHintHit;
+
+/// Something in the Recycle Bin (recycle.rs): found by name or by the folder
+/// it was deleted from. Enter puts it back.
+interface BinHit {
+  kind: "bin";
+  id: string;
+  name: string;
+  /// null: not known where it came from (macOS: Finder has not recorded it yet,
+  /// or the disk keeps no change time to check its record by)
+  original_dir: string | null;
+  /// unix seconds, 0 when unknown
+  deleted: number;
+  size: number | null;
+  is_dir: boolean;
+  ext: string | null;
+}
+
+/// What restore_bin answers: where the item went, or the dry run's line.
+type RestoredBin =
+  | { dry_run: string }
+  | { path: string; dir: string; name: string; renamed: boolean; left_in_bin: boolean };
+
+/// Where a bin item was before it was deleted, or null when not known.
+function binOriginalPath(h: BinHit): string | null {
+  if (h.original_dir == null) return null;
+  // a `\` can be part of a folder's name outside Windows
+  const sep = IS_WIN ? "\\" : "/";
+  return `${h.original_dir.replace(IS_WIN ? /[\\/]$/ : /\/$/, "")}${sep}${h.name}`;
+}
+
+/// The last row of the "all" scope: how many more match in the bin; Enter
+/// switches to the bin scope.
+interface BinHintHit {
+  kind: "bin-hint";
+  count: number;
+}
 
 /// A folder: one the user pinned (pins.rs), at the top of the local tab's
 /// empty box, or one the folders scope found by name (dir_search.rs, #24).
@@ -389,6 +437,8 @@ function hitKey(r: Hit): string {
       return `folder-${r.path}`;
     case "note":
       return `note-${r.line}-${r.text}`;
+    case "bin-hint":
+      return "bin-hint";
     default:
       return `${r.kind}-${r.id}`;
   }
@@ -422,6 +472,8 @@ interface FolderInfo {
   id: number;
   path: string;
   file_count: number;
+  /** the last full walk could not open it; its files were kept */
+  unreachable?: boolean;
 }
 
 /// What a launch asked for on the command line (src-tauri/src/cli.rs).
@@ -429,6 +481,8 @@ interface LaunchRequest {
   toggle: boolean;
   source: string | null;
   query: string | null;
+  /// open the preview of the first result (`--preview`, #27)
+  preview?: boolean;
 }
 
 /// The summon key on a Wayland desktop (src-tauri/src/wayland_hotkey.rs).
@@ -477,6 +531,8 @@ interface Status {
   last_sync: string | null;
   username: string | null;
   has_token: boolean;
+  /** GitHub answered 401 to the stored token (revoked or expired) */
+  token_rejected?: boolean;
   model: string;
   image_model: string;
   ocr_enabled: boolean;
@@ -491,6 +547,9 @@ interface Status {
   /// Windows: "round" when the system rounds the window (11), "square" when
   /// it cannot (10); absent elsewhere, where the CSS radius stands
   window_corners?: "round" | "square" | null;
+  /// false where the preview pane cannot have a window of its own beside the
+  /// palette (GTK on Wayland, #27): it is a column inside the palette there
+  preview_window?: boolean;
   /// Linux on Wayland: how the summon key is bound there (#15); absent
   /// elsewhere, where the ordinary key grab works
   wayland_hotkey?: WaylandHotkeyInfo | null;
@@ -524,13 +583,15 @@ interface LocalProgress {
 
 const PAGE = 8;
 const WINDOW_WIDTH = 720;
-// the palette keeps its own width and the preview pane is added beside it, so
-// the tab strip and the query row never reflow when the pane opens
+// The app shows the preview pane in a window of its own beside the palette
+// (#27, preview_window.rs). Where there is no such window (the browser demo,
+// one page; GTK on Wayland, where the compositor places windows) the pane is a
+// column inside the palette, which widens by PREVIEW_PANE_WIDTH for it, and
+// the list area is at least PREVIEW_MIN_HEIGHT tall while it is open, so a
+// single result still gets a preview worth reading (about 12 lines of text).
 const PREVIEW_PANE_WIDTH = 372;
-const WINDOW_WIDTH_PREVIEW = WINDOW_WIDTH + PREVIEW_PANE_WIDTH;
-// the list area is at least this tall while the pane is open, so a single
-// result still gets a preview worth reading (about 12 lines of text)
 const PREVIEW_MIN_HEIGHT = 260;
+const DEMO = !!import.meta.env.VITE_DEMO;
 
 /// What the index knows about a web address (webinfo.rs).
 interface WebInfo {
@@ -620,11 +681,13 @@ const LOCAL_KEYS = [
   "magpie.recents",
   "magpie.recall",
   "magpie.todayline",
+  "magpie.tabicons",
   "magpie.taborder",
   "magpie.tabhidden",
   "magpie.defaulttab",
   "magpie.tabreset",
   "magpie.theme",
+  SCOPE_PLACE_KEY,
   "magpie.thumbsize",
   "magpie.thumbfit",
   "magpie.fileaction",
@@ -799,6 +862,18 @@ function tabFromKey(
   return ok ? Number(m[1]) - 1 : null;
 }
 
+/// Whether a keydown asks to delete the selected clips. Ctrl/Cmd+Delete
+/// everywhere; on macOS also ⌘⌫: a Mac keyboard's delete key is Backspace
+/// (Delete needs fn), and ⌘⌫ is how macOS deletes an item (Finder). Not
+/// Ctrl+Backspace elsewhere: there it deletes the word before the caret.
+function deletesClips(
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
+  mac: boolean,
+): boolean {
+  if (e.key === "Delete") return e.ctrlKey || e.metaKey;
+  return mac && e.key === "Backspace" && e.metaKey && !e.ctrlKey && !e.altKey;
+}
+
 /// Native dialogs take focus from the palette. While one is up, a
 /// hide-on-blur must not fire, or the palette vanishes under its own dialog.
 let holdOpenCount = 0;
@@ -867,13 +942,16 @@ const SORTS: { id: RepoSort; label: string }[] = [
   { id: "stars", label: "stars" },
 ];
 
-type LocalScope = "all" | "text" | "images" | "videos" | "folders";
+type LocalScope = "all" | "text" | "images" | "videos" | "folders" | "bin";
+/// What the system calls its bin: Windows "Recycle Bin", elsewhere "Trash".
+const BIN_LABEL = IS_WIN ? "Recycle Bin" : "Trash";
 const SCOPES: { id: LocalScope; label: string }[] = [
   { id: "all", label: "all" },
   { id: "text", label: "text" },
   { id: "images", label: "images" },
   { id: "videos", label: "videos" },
   { id: "folders", label: "folders" },
+  { id: "bin", label: BIN_LABEL },
 ];
 
 type WebScope = "all" | "bookmarks" | "history";
@@ -882,9 +960,6 @@ const WEB_SCOPES: { id: WebScope; label: string }[] = [
   { id: "bookmarks", label: "bookmarks" },
   { id: "history", label: "history" },
 ];
-
-type Theme = "auto" | "light" | "dark" | "paper" | "paper-dark";
-const THEMES: Theme[] = ["auto", "light", "dark", "paper", "paper-dark"];
 
 const HF_ENDPOINTS: { url: string; label: string }[] = [
   { url: "https://huggingface.co", label: "huggingface.co" },
@@ -987,6 +1062,9 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Hit[]>([]);
   const [selected, setSelected] = useState(0);
+  useEffect(() => {
+    setSelected((i) => Math.min(i, Math.max(0, results.length - 1)));
+  }, [results.length]);
   // read by the search while its parts arrive (see runSearch): which row is
   // selected, and whether it is still the first one
   const selectedRef = useRef(selected);
@@ -1073,6 +1151,7 @@ export default function App() {
   // connected: the token field stays folded until "Change token"
   const [tokenEditing, setTokenEditing] = useState(false);
   const [disconnectArmed, setDisconnectArmed] = useState(false);
+  const [clearClipsArmed, setClearClipsArmed] = useState(false);
   const [imageQuery, setImageQuery] = useState<ImageQuery | null>(null);
   const [repoSort, setRepoSort] = useState<RepoSort>(() => {
     const saved = localStorage.getItem("magpie.sort") as RepoSort | null;
@@ -1086,8 +1165,8 @@ export default function App() {
     return saved && SCOPES.some((s) => s.id === saved) ? saved : "all";
   });
   const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem("magpie.theme") as Theme | null;
-    return saved && THEMES.includes(saved) ? saved : "auto";
+    const saved = localStorage.getItem("magpie.theme");
+    return isTheme(saved) ? saved : DEFAULT_THEME;
   });
   const [resultPrefs, setResultPrefs] = useState(loadResultPrefs);
   const { size: thumbSize, fit: thumbFit, fileAction } = resultPrefs;
@@ -1165,6 +1244,8 @@ export default function App() {
   // hit's content renders beside the list. Backend data only for kinds whose
   // content is not already in the hit (file text/image, video shots, repo).
   const [previewOpen, setPreviewOpen] = useState(false);
+  // a `--preview` request waiting for the summon it comes with
+  const previewOnSummonRef = useRef(false);
   // Whether the palette is on screen, and how many times it has been summoned.
   // Out of sight nothing on it should tick; each summon starts the tips afresh
   // (#13: the first tip could go within a second of opening).
@@ -1209,10 +1290,15 @@ export default function App() {
   useEffect(() => {
     cancelNoteSaved();
   }, [query, cancelNoteSaved]);
-  const hidePalette = useCallback(async () => {
-    await getCurrentWindow().hide();
-    onPaletteHidden();
-  }, [onPaletteHidden]);
+  // through the backend, which puts the preview's window away with it (#27)
+  // and logs a hide for the lost focus
+  const hidePalette = useCallback(
+    async (lostFocus = false) => {
+      await invoke("hide_palette_window", { lostFocus });
+      onPaletteHidden();
+    },
+    [onPaletteHidden],
+  );
   // the window starts hidden (a launch at login is never summoned at once)
   useEffect(() => {
     void getCurrentWindow()
@@ -1230,7 +1316,7 @@ export default function App() {
   const [hotkeyDraft, setHotkeyDraft] = useState("");
   const [hotkeyMsg, setHotkeyMsg] = useState<string | null>(null);
 
-  // theme: auto follows the system; light/dark force via data attribute
+  // theme: auto follows the system; every other theme is forced via the data attribute
   useEffect(() => {
     if (theme === "auto") {
       delete document.documentElement.dataset.theme;
@@ -1245,6 +1331,52 @@ export default function App() {
     localStorage.setItem("magpie.thumbfit", thumbFit);
     localStorage.setItem("magpie.fileaction", fileAction);
   }, [thumbSize, thumbFit, fileAction]);
+
+  // aurora: the hour's colours on <html>, renewed each minute (the hue turns
+  // 162° in six hours at most, under half a degree a minute); the rim glow
+  // follows the pointer over the panel and the input pulses on each keystroke.
+  // Leaving aurora takes every inline token off again, so the next theme's
+  // [data-theme] block shows through.
+  useEffect(() => {
+    if (theme !== "aurora") return;
+    const root = document.documentElement;
+    const tokens = Object.keys(auroraTokens(0));
+    const paint = () => {
+      for (const [k, v] of Object.entries(auroraTokens(hourOfDay(new Date())))) root.style.setProperty(k, v);
+    };
+    paint();
+    const tick = window.setInterval(paint, 60_000);
+    const panel = () => document.querySelector<HTMLElement>(".panel");
+    const onMove = (e: PointerEvent) => {
+      const p = panel();
+      if (!p) return;
+      const r = p.getBoundingClientRect();
+      p.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      p.style.setProperty("--my", `${e.clientY - r.top}px`);
+      p.style.setProperty("--glow", "1");
+    };
+    const onLeave = () => panel()?.style.setProperty("--glow", "0");
+    const onInput = (e: Event) => {
+      const p = panel();
+      if (!p || !(e.target instanceof HTMLInputElement) || !e.target.classList.contains("query")) return;
+      p.classList.remove("typing-pulse");
+      void p.offsetWidth; // restart the animation
+      p.classList.add("typing-pulse");
+    };
+    document.addEventListener("pointermove", onMove);
+    document.documentElement.addEventListener("pointerleave", onLeave);
+    document.addEventListener("input", onInput, true);
+    return () => {
+      window.clearInterval(tick);
+      for (const k of tokens) root.style.removeProperty(k);
+      document.removeEventListener("pointermove", onMove);
+      document.documentElement.removeEventListener("pointerleave", onLeave);
+      document.removeEventListener("input", onInput, true);
+      const p = panel();
+      p?.classList.remove("typing-pulse");
+      for (const k of ["--mx", "--my", "--glow"]) p?.style.removeProperty(k);
+    };
+  }, [theme]);
 
   // query-box extras: inline calculator, bang web shortcuts, emoji lookup.
   // topRowActive = Enter targets the calc/bang row until the user arrows
@@ -1272,6 +1404,8 @@ export default function App() {
   const [recallOn, setRecallOn] = useState(recallEnabled);
   // the date in the empty search box (#13), fetched each time the box empties
   const [todayOn, setTodayOn] = useState(todayLineEnabled);
+  const [bgIconOn, setBgIconOn] = useState(bgIconEnabled);
+  const [scopePlaceOn, setScopePlaceOn] = useState<ScopePlace>(scopePlace);
   const [todayLine, setTodayLine] = useState<TodayLine | null>(null);
   // the scripts folder (scripts.rs) and how many commands it holds
   const [scriptsInfo, setScriptsInfo] = useState<{ dir: string; custom: boolean; count: number } | null>(null);
@@ -1328,6 +1462,8 @@ export default function App() {
   showSettingsRef.current = showSettings;
 
   const source = (sources[sourceIdx] ?? sources[0]).id;
+  // the faint mark behind the head: the tab's, and in Local the scope's (#10)
+  const markId = source === "local" && localScope !== "all" ? localScope : source;
   // Web: a faint "⌘⏎ search in browser" right after the typed text (#5),
   // placed by measuring the text in the input's own font; hidden when it
   // would not fit before the input's end
@@ -1428,6 +1564,8 @@ export default function App() {
     setQueryHintLeft(fits ? left : null);
   }, [query, showWebHint]);
   const needsToken = source === "github-stars" && status !== null && !status.has_token;
+  // stored, but GitHub turns it down: ask for a new one instead of "connected"
+  const tokenRejected = !!status?.has_token && !!status.token_rejected;
   needsTokenRef.current = status !== null && !status.has_token;
 
   const refreshStatus = useCallback(async () => {
@@ -1481,7 +1619,21 @@ export default function App() {
   const webScopeRef = useRef(webScope);
   webScopeRef.current = webScope;
 
+  // entering the bin scope reads the bin again; searches within it use a
+  // listing up to 10 s old (recycle.rs)
+  const binFreshRef = useRef(true);
+  // macOS without Full Disk Access: the bin scope shows how to grant it
+  const [binCompleted, setBinCompleted] = useState<string | null>(null);
+  const [binNoAccess, setBinNoAccess] = useState(false);
   const setScope = useCallback((s: LocalScope) => {
+    if (localScopeRef.current !== s) {
+      ++searchSeqRef.current;
+      setResults([]);
+      setActionsOpen(false);
+      setBinNoAccess(false);
+      setArmed(null);
+    }
+    if (s === "bin") binFreshRef.current = true;
     setLocalScope(s);
     localStorage.setItem("magpie.scope", s);
     inputRef.current?.focus();
@@ -1578,6 +1730,30 @@ export default function App() {
     if (q.trim() === "" && todayLineEnabled()) {
       void invoke<TodayLine>("today_line").then(setTodayLine).catch(() => setTodayLine(null));
     }
+    // the bin scope: what was deleted, matched by name and original folder;
+    // with nothing typed, the most recently deleted
+    if (srcId === "local" && localScopeRef.current === "bin" && !imageQueryRef.current) {
+      const fresh = binFreshRef.current;
+      binFreshRef.current = false;
+      try {
+        const r = await invoke<{ no_access: boolean; hits: Omit<BinHit, "kind">[] }>("search_bin", { query: q, fresh });
+        if (seq === searchSeqRef.current && sourceRef.current === srcIdx) {
+          setBinCompleted(r.no_access ? null : q);
+          setBinNoAccess(r.no_access);
+          show(r.hits.map((h) => ({ ...h, kind: "bin" as const })));
+        }
+      } catch (e) {
+        // no rows of another scope left under this one, where Enter would
+        // open a file instead of putting one back
+        if (seq === searchSeqRef.current && sourceRef.current === srcIdx) {
+          setBinCompleted(null);
+          setBinNoAccess(false);
+          show([]);
+          setLastError(String(e));
+        }
+      }
+      return;
+    }
     if (q.trim() === "" && srcId !== "clips") {
       const mainTab = srcId === "local" || srcId === "github-stars" || srcId === "web";
       // opt-in: the empty box lists what you opened most recently from this
@@ -1638,6 +1814,7 @@ export default function App() {
         let scs: Hit[] | null = null;
         let nts: Hit[] | null = null;
         let files: Hit[] | null = null;
+        let binMore: number | null = null;
         let painted = false;
         let shown: Hit[] | null = null; // the list this search last handed to React
         const paint = () => {
@@ -1648,9 +1825,13 @@ export default function App() {
           const top = [...(wss ?? []), ...(nts ?? []), ...(scs ?? []), ...(cmds ?? []), ...(apps ?? [])].sort(
             (a, b) => (b as { score: number }).score - (a as { score: number }).score,
           );
-          const list = [...top, ...(files ?? [])];
+          // last, how many more match in the bin: a row of its own, never
+          // mixed into the results, and only once the results are in
+          const more = binMore ?? 0;
+          const hint: Hit[] = files !== null && more > 0 ? [{ kind: "bin-hint", count: more }] : [];
+          const list = [...top, ...(files ?? []), ...hint];
           const allIn =
-            apps !== null && cmds !== null && wss !== null && nts !== null && scs !== null && files !== null;
+            apps !== null && cmds !== null && wss !== null && nts !== null && scs !== null && files !== null && binMore !== null;
           // nothing to show yet: keep the previous list rather than blank it
           if (list.length === 0 && !allIn) return;
           // a refresh keeps the list on screen until all of it is in, so the
@@ -1722,6 +1903,12 @@ export default function App() {
             .catch(() => [] as Hit[])
             .then((f) => {
               files = f;
+              paint();
+            }),
+          (localScopeRef.current === "all" ? invoke<number>("bin_count", { query: q }) : Promise.resolve(0))
+            .catch(() => 0)
+            .then((n) => {
+              binMore = n;
               paint();
             }),
         ]);
@@ -1887,6 +2074,9 @@ export default function App() {
 
   // live search, debounced; an active image query searches by similarity instead
   useEffect(() => {
+    ++searchSeqRef.current;
+    setBinCompleted(null);
+    setBinNoAccess(false);
     if (imageQuery) {
       invoke<Hit[]>("search_by_image", {
         path: imageQuery.path ?? null,
@@ -1986,15 +2176,27 @@ export default function App() {
   // a focus bounce while the window is being shown from hiding it again.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let generation = 0;
     const un = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+      const event = ++generation;
       clearTimeout(timer);
       if (!focused) setRevealed((s) => (s.size ? new Set() : s));
       if (focused || !hideOnBlurRef.current || holdOpenCount > 0) return;
       timer = setTimeout(() => {
-        if (hideOnBlurRef.current && holdOpenCount === 0) hidePalette();
+        if (!hideOnBlurRef.current || holdOpenCount > 0) return;
+        // the focus also goes when the palette is put away (Esc, the
+        // summon key, an action): that hide is done, and hiding again
+        // would log a lost focus that never was and run onPaletteHidden twice
+        void getCurrentWindow()
+          .isVisible()
+          .then((shown) => {
+            if (event === generation && shown && hideOnBlurRef.current && holdOpenCount === 0) void hidePalette(true);
+          })
+          .catch(() => {});
       }, 120);
     });
     return () => {
+      ++generation;
       clearTimeout(timer);
       void un.then((f) => f());
     };
@@ -2009,8 +2211,8 @@ export default function App() {
     refreshStatus();
     refreshFolders();
     // a tab or a query the launch that started magpie asked for
-    const applyLaunchRequest = (r: LaunchRequest | null) => {
-      if (!r || (r.source == null && r.query == null)) return;
+    const applyLaunchRequest = (r: LaunchRequest | null, summonFollows: boolean) => {
+      if (!r || (r.source == null && r.query == null && !r.preview)) return;
       setShowSettings(false);
       setImageQuery(null);
       if (r.source != null) {
@@ -2021,8 +2223,19 @@ export default function App() {
         }
       }
       if (r.query != null) setQuery(r.query);
+      // `--preview`: open now, and for a second launch also on the summon
+      // the backend sends right after its request, which would otherwise put
+      // the pane away. Only then: the first launch's summon came before this
+      // page loaded, and a mark left for it would open the pane on some
+      // later, unrelated summon.
+      if (r.preview) {
+        previewOnSummonRef.current = summonFollows;
+        setPreviewOpen(true);
+      }
     };
-    void invoke<LaunchRequest | null>("take_launch_request").then(applyLaunchRequest).catch(() => {});
+    void invoke<LaunchRequest | null>("take_launch_request")
+      .then((r) => applyLaunchRequest(r, false))
+      .catch(() => {});
     const subs = [
       listen<StarsProgress>("sync-progress", (e) => {
         setStarsProgress(e.payload);
@@ -2041,6 +2254,19 @@ export default function App() {
         setStarsProgress(null);
         syncErrorRef.current = e.payload;
         setLastError(e.payload);
+        refreshStatus();
+      }),
+      // the status carries this one (token_rejected), worded for the user
+      listen("preview-closed", () => {
+        previewWindowOut.current = false;
+        setPreviewOpen(false);
+      }),
+      listen("sync-token-rejected", () => {
+        setStarsProgress(null);
+        // an earlier sync's error text gives way to the status
+        const mine = syncErrorRef.current;
+        syncErrorRef.current = null;
+        if (mine != null) setLastError((cur) => (cur === mine ? null : cur));
         refreshStatus();
       }),
       listen<LocalProgress>("local-progress", (e) => setLocalProgress(e.payload)),
@@ -2081,8 +2307,10 @@ export default function App() {
           );
         }
         // hidden by something outside magpie (the OS, another tool): the
-        // pane goes now, before the window can be seen (above)
-        setPreviewOpen(false);
+        // pane goes now, before the window can be seen (above), unless the
+        // launch behind this summon asked for it (`--preview`)
+        setPreviewOpen(previewOnSummonRef.current);
+        previewOnSummonRef.current = false;
         inputRef.current?.focus();
         inputRef.current?.select();
         // on the first day of a solar term the palette opens on its couplet
@@ -2128,7 +2356,8 @@ export default function App() {
       }),
       // `magpie --source clips --query …` from a second launch (a key bound
       // in a window manager, a script): open on that tab with that query
-      listen<LaunchRequest>("open-request", (e) => applyLaunchRequest(e.payload)),
+      // (handle_request emits it just before show_window's "palette-shown")
+      listen<LaunchRequest>("open-request", (e) => applyLaunchRequest(e.payload, true)),
       // macOS would drop the copy chord for want of the Accessibility
       // permission: a hint row with a button to the settings page stays
       // until a selection search goes through or it is dismissed (#17)
@@ -2151,43 +2380,11 @@ export default function App() {
   // while the preview is open.
   const previewShown =
     previewOpen && !showSettings && (results.length > 0 || calcHit != null || bangHit != null);
-
-  // The window follows `previewShown` at once, but a resize lands a frame or
-  // more later (on macOS asynchronously). Laying the pane out before that
-  // squeezed it into the old narrow window, and it then jumped right as the
-  // window grew (#11). So while the window has yet to catch up the panel keeps
-  // the wide width and the window edge clips it: opening, the pane waits off
-  // screen and the widening window uncovers it; closing, the shrinking window
-  // covers it before the layout drops it.
-  const [windowWide, setWindowWide] = useState(false);
-  useEffect(() => {
-    if (import.meta.env.VITE_DEMO) {
-      // no real window in the demo: the page is as wide as the browser
-      setWindowWide(previewShown);
-      return;
-    }
-    let settle = 0;
-    const done = () => {
-      window.removeEventListener("resize", measure);
-      clearTimeout(settle);
-    };
-    function measure() {
-      const wide = window.innerWidth > (WINDOW_WIDTH + WINDOW_WIDTH_PREVIEW) / 2;
-      setWindowWide(wide);
-      if (wide === previewShown) done();
-    }
-    window.addEventListener("resize", measure);
-    // a window that never reaches the size (the page and the window
-    // disagreeing on the scale) must not strand the pane off screen
-    settle = window.setTimeout(() => {
-      done();
-      setWindowWide(previewShown);
-    }, 400);
-    measure();
-    return done;
-  }, [previewShown]);
-  const paneLaidOut = previewShown || windowWide;
-  const paneCatchingUp = paneLaidOut && previewShown !== windowWide;
+  // the pane as a column inside the palette, where it has no window (above)
+  const inlinePreview = DEMO || status?.preview_window === false;
+  const paneLaidOut = inlinePreview && previewShown;
+  const paneLaidOutRef = useRef(paneLaidOut);
+  paneLaidOutRef.current = paneLaidOut;
 
   // the panel's outline follows the window's (#16): on Windows the frosted
   // backdrop fills the window, so a CSS radius wider than the window's own
@@ -2199,18 +2396,17 @@ export default function App() {
     else document.documentElement.style.removeProperty("--radius");
   }, [windowCorners]);
 
-  // window size follows content; the preview pane widens the palette
-  const previewShownRef = useRef(previewShown);
-  previewShownRef.current = previewShown;
+  // the window's height follows the content; its width is the palette's
+  // alone (the preview pane has a window of its own, #27)
   const misfitNoted = useRef(false);
   const fitWindow = useCallback((recheck: boolean) => {
     const el = panelRef.current;
     if (!el) return;
     const h = Math.min(Math.max(el.offsetHeight, 96), 620);
-    const w = previewShownRef.current ? WINDOW_WIDTH_PREVIEW : WINDOW_WIDTH;
+    const w = paneLaidOutRef.current ? WINDOW_WIDTH + PREVIEW_PANE_WIDTH : WINDOW_WIDTH;
     // through the backend, not setSize: the backend skips no-op resizes and
-    // clamps the window back onto the screen when the reserved room (see
-    // show_window) is not there, e.g. after a drag against the screen edge.
+    // clamps the window back onto the screen, e.g. after a drag against the
+    // screen edge.
     // The page's own pixel ratio goes along: the window gets css × dpr
     // physical pixels, whatever scale factor the window believes it has (#16)
     invoke("resize_palette", { width: w, height: h, dpr: window.devicePixelRatio })
@@ -2283,6 +2479,7 @@ export default function App() {
       hit.kind === "file" ||
       hit.kind === "video" ||
       hit.kind === "repo" ||
+      (hit.kind === "bin" && !hit.is_dir) ||
       (hit.kind === "clip" && hit.clip_kind === "image");
     if (!needsFetch) {
       return;
@@ -2294,15 +2491,19 @@ export default function App() {
     const delay =
       justOpened || hit.kind === "repo"
         ? 0
-        : hit.kind === "file" || hit.kind === "video"
+        : hit.kind === "file" || hit.kind === "video" || hit.kind === "bin"
           ? LOCAL_PREVIEW_DELAY_MS
           : 100;
     const t = setTimeout(() => {
-      invoke<Record<string, unknown>>("get_preview", {
-        kind: hit.kind,
-        id: hit.id,
-        query: queryRef.current,
-      })
+      // a bin item is read where it lies in the bin; nothing of it is indexed
+      (hit.kind === "bin"
+        ? invoke<Record<string, unknown>>("preview_bin", { id: hit.id, query: queryRef.current })
+        : invoke<Record<string, unknown>>("get_preview", {
+            kind: hit.kind,
+            id: hit.id,
+            query: queryRef.current,
+          })
+      )
         .then((p) => {
           if (!stale) setPreview(key, p);
         })
@@ -2389,6 +2590,95 @@ export default function App() {
     setImageQuery(null);
   }, []);
 
+  // The preview's own window (#27). What it shows is put together here,
+  // where the selection and everything fetched for it live, and sent over
+  // whole; that window only draws it and sends clicks back. It is out while
+  // the preview is open and there is a row to describe: a calculator answer
+  // alone has nothing to preview.
+  const previewModel = useMemo<PreviewModel | null>(() => {
+    if (inlinePreview || !previewShown || !selHit) return null;
+    return {
+      hit: selHit,
+      data: preview,
+      query,
+      clipText: selHit.kind === "clip" ? clipShown(selHit) : null,
+      revealed: selHit.kind === "clip" && revealed.has(selHit.id),
+      origin,
+      webInfo,
+      folderFiles,
+      look: {
+        theme,
+        lang: currentLang(),
+        radius: windowCorners === "round" ? "8px" : windowCorners === "square" ? "0px" : null,
+      },
+    };
+    // langPref: currentLang() changes with it
+  }, [inlinePreview, previewShown, selHit, preview, query, clipShown, revealed, origin, webInfo, folderFiles, theme, langPref, windowCorners]);
+  const previewModelRef = useRef(previewModel);
+  previewModelRef.current = previewModel;
+  // Every call to the pane's window goes through one chain, and each step
+  // does what the selection wants when it runs, not when it was queued:
+  // opening takes two calls (the content, then show) and closing one, so
+  // calls made side by side (→ then ← at once) could reach the window out
+  // of order and leave it showing after it was closed.
+  const previewChain = useRef<Promise<void>>(Promise.resolve());
+  // whether the window was asked to show and not put away since
+  const previewWindowOut = useRef(false);
+  const syncPreviewWindow = useCallback((step?: () => Promise<unknown>) => {
+    previewChain.current = previewChain.current
+      .then(async () => {
+        if (step) await step();
+        const m = previewModelRef.current;
+        if (m) {
+          // the content first, so the window has it before it is shown
+          await emitTo("preview", "preview-model", m);
+          if (!previewWindowOut.current) {
+            await invoke("show_preview");
+            previewWindowOut.current = true;
+          }
+        } else if (previewWindowOut.current) {
+          previewWindowOut.current = false;
+          await invoke("hide_preview");
+        }
+      })
+      .catch((e) => {
+        previewWindowOut.current = false;
+        setPreviewOpen(false);
+        setLastError(String(e));
+      });
+  }, []);
+  useEffect(() => {
+    if (!DEMO) syncPreviewWindow();
+  }, [previewModel, syncPreviewWindow]);
+  // a page that starts (or reloads) has asked for no pane yet: one left out
+  // by the page before it would go on showing that page's row
+  useEffect(() => {
+    if (!DEMO) syncPreviewWindow(() => invoke("hide_preview"));
+  }, [syncPreviewWindow]);
+  useEffect(() => {
+    if (DEMO) return;
+    const subs = [
+      // the window was made by the first show_preview and has loaded: it
+      // missed the content sent before, and was not shown
+      listen("preview-ready", () =>
+        syncPreviewWindow(async () => {
+          previewWindowOut.current = false;
+        }),
+      ),
+      listen<PreviewAction>("preview-action", (e) => {
+        const a = e.payload;
+        if (a.kind === "reveal") toggleReveal(a.id);
+        else
+          invoke("open_repo", { url: a.url })
+            .then(() => finishAction())
+            .catch((err) => setLastError(String(err)));
+      }),
+    ];
+    return () => {
+      subs.forEach((p) => p.then((un) => un()));
+    };
+  }, [toggleReveal, finishAction, syncPreviewWindow]);
+
   /// Enter (or a click) on the calculator / transform row: copy the image
   /// (a QR code) or the value (a color's hex); an error copies nothing.
   const takeCalc = useCallback(
@@ -2440,7 +2730,7 @@ export default function App() {
   // or after a few seconds
   useEffect(() => {
     setArmed(null);
-  }, [selectedKey]);
+  }, [selectedKey, actionsOpen]);
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(null), 4000);
@@ -2532,8 +2822,50 @@ export default function App() {
     [finishAction],
   );
 
+  /// Put a bin item back where it was, or into `toDir`; the row leaves the
+  /// list. A taken name comes back numbered, and the notice says so.
+  const restoreBin = useCallback(async (hit: BinHit, toDir: string | null) => {
+    try {
+      const r = await invoke<RestoredBin>("restore_bin", { id: hit.id, toDir });
+      if ("dry_run" in r) {
+        setNotice(r.dry_run);
+        return;
+      }
+      setResults((rs) => rs.filter((x) => hitKey(x) !== hitKey(hit)));
+      // say where it went, as the backend put it (a name can hold a "\")
+      const back = r.renamed
+        ? tf("Put {name} back in {dir} as {now}: the name was taken", { name: hit.name, dir: r.dir, now: r.name })
+        : tf("Put {name} back in {dir}", { name: r.name, dir: r.dir });
+      setNotice(r.left_in_bin ? tf("{done}. A copy stayed in the {bin}: delete it there.", { done: back, bin: t(BIN_LABEL) }) : back);
+    } catch (e) {
+      setLastError(String(e));
+    }
+  }, []);
+
+  /// "Put back to…": a folder the user picks.
+  const restoreBinTo = useCallback(
+    async (hit: BinHit) => {
+      try {
+        const dir = await holdOpen(() => openDialog({ directory: true, multiple: false }));
+        if (typeof dir === "string") await restoreBin(hit, dir);
+      } catch (e) {
+        setLastError(String(e));
+      }
+    },
+    [restoreBin],
+  );
+
   const openHit = useCallback(async (hit: Hit | undefined) => {
     if (!hit) return;
+    if (hit.kind === "bin-hint") {
+      setScope("bin");
+      return;
+    }
+    if (hit.kind === "bin") {
+      // nothing recorded where it came from: ask where it should go
+      await (hit.original_dir == null ? restoreBinTo(hit) : restoreBin(hit, null));
+      return;
+    }
     if (hit.kind === "script") {
       await runScriptHit(hit);
       return;
@@ -2630,7 +2962,7 @@ export default function App() {
         setLastError(msg);
       }
     }
-  }, [fileAction, finishAction, refreshResults, runRisky, runScriptHit]);
+  }, [fileAction, finishAction, refreshResults, restoreBin, restoreBinTo, runRisky, runScriptHit, setScope]);
 
   /// What the action menu (Ctrl/Cmd+K) offers for a row. The first entry is
   /// what Enter does on the row itself.
@@ -2696,6 +3028,42 @@ export default function App() {
         },
       });
       switch (hit.kind) {
+        case "bin-hint":
+          return [{ key: "bin", label: tf("Search the {bin}", { bin: t(BIN_LABEL) }), run: () => openHit(hit) }];
+        case "bin": {
+          const was = binOriginalPath(hit);
+          return [
+            ...(was
+              ? [{ key: "restore", label: t("Put back"), run: () => restoreBin(hit, null) }]
+              : []),
+            { key: "restore-to", label: t("Put back to…"), run: () => restoreBinTo(hit) },
+            {
+              key: "show-bin",
+              label: tf("Show in the {bin}", { bin: t(BIN_LABEL) }),
+              run: () => act(invoke("open_bin").then(finishAction)),
+            },
+            ...(was ? [{ key: "copy-path", label: t("Copy original path"), run: () => copy(was).then(finishAction) }] : []),
+            {
+              key: "purge",
+              label: t("Delete permanently"),
+              risky: true,
+              run: async () => {
+                const k = hitKey(hit);
+                try {
+                  const said = await invoke<string>("purge_bin", { id: hit.id, confirmed: true });
+                  if (said.startsWith("dry run")) {
+                    setNotice(said);
+                    return;
+                  }
+                  setResults((rs) => rs.filter((x) => hitKey(x) !== k));
+                  setNotice(tf("Deleted {name} permanently", { name: hit.name }));
+                } catch (e) {
+                  setLastError(String(e));
+                }
+              },
+            },
+          ];
+        }
         case "file": {
           const reveal: RowAction = {
             key: "reveal",
@@ -2880,6 +3248,7 @@ export default function App() {
             {
               key: "delete",
               label: t("Delete from history"),
+              shortcut: IS_MAC ? "⌘⌫" : "Ctrl+Del",
               run: () => act(invoke("delete_clip", { clipId: hit.id }).then(refresh)),
             },
           ];
@@ -2962,7 +3331,7 @@ export default function App() {
           ];
       }
     },
-    [fileAction, openHit, runRisky, finishAction, refreshResults, editors, revealed, toggleReveal, editAppName, editFile, loadWorkspaces],
+    [fileAction, openHit, restoreBin, restoreBinTo, runRisky, finishAction, refreshResults, editors, revealed, toggleReveal, editAppName, editFile, loadWorkspaces],
   );
 
   // the add-to-workspace entries any openable row gets: the three most
@@ -3027,10 +3396,18 @@ export default function App() {
   /// Run the menu's highlighted action. A risky one arms on the first
   /// Enter (the menu stays, showing the confirmation) and runs on the second.
   const runMenuAction = useCallback(
-    async (i: number) => {
+    async (i: number, repeat = false) => {
       const a = menuActions[i];
       if (!a) return;
       const hit = results[selected];
+      if (a.key === "purge" && hit?.kind === "bin") {
+        await runConfirmedAction(hitKey(hit), armedRef.current, repeat, setArmed, async () => {
+          setActionsOpen(false);
+          await a.run();
+          inputRef.current?.focus();
+        });
+        return;
+      }
       if (a.risky && hit && armedRef.current !== hitKey(hit)) {
         await a.run(); // arms
         return;
@@ -3245,7 +3622,7 @@ export default function App() {
         }
         if (e.key === "Enter") {
           e.preventDefault();
-          void runMenuAction(actionSel);
+          void runMenuAction(actionSel, e.repeat);
           return;
         }
         if (e.key === "Escape") {
@@ -3297,7 +3674,8 @@ export default function App() {
           move((s) => Math.max(s - PAGE, 0));
           break;
         case "Delete":
-          if ((e.ctrlKey || e.metaKey) && source === "clips" && max >= 0) {
+        case "Backspace":
+          if (!showSettings && deletesClips(e, IS_MAC) && source === "clips" && max >= 0) {
             e.preventDefault();
             void deleteSelectedClips();
           }
@@ -3413,7 +3791,9 @@ export default function App() {
                       : null
                     : r.kind === "app"
                       ? r.target
-                      : null;
+                      : r.kind === "bin"
+                        ? binOriginalPath(r) // where it goes back to
+                        : null;
           if (text != null) {
             e.preventDefault();
             void invoke("copy_clip", { text });
@@ -3492,7 +3872,7 @@ export default function App() {
       setTokenEditing(false);
       await refreshStatus();
     } catch (e) {
-      setTokenError(String(e));
+      setTokenError(t(String(e)));
     } finally {
       setTokenBusy(false);
     }
@@ -3777,13 +4157,26 @@ export default function App() {
   // a long notice or a narrow window used to push the status out of view
   const footerHints: { key: string; drop: number; node: ReactNode }[] = [
     { key: "actions", drop: 0, node: <><Keys keys={[MOD, "K"]} /> {t("actions")}</> },
-    { key: "open", drop: 7, node: <><kbd>⏎</kbd> {source === "clips" ? t("copy") : t("open")}</> },
+    {
+      key: "open",
+      drop: 7,
+      node: (
+        <>
+          <kbd>⏎</kbd>{" "}
+          {source === "clips"
+            ? t("copy")
+            : source === "local" && localScope === "bin"
+              ? t("put back") // the bin scope: Enter restores, nothing opens
+              : t("open")}
+        </>
+      ),
+    },
     { key: "source", drop: 4, node: <><kbd>tab</kbd> {t("source")}</> },
     ...(source === "clips"
       ? [
           { key: "paste", drop: 2, node: <><Keys keys={["⇧", "⏎"]} /> {t("paste")}</> },
           { key: "select", drop: 6, node: <><Keys keys={["⇧", "↑↓"]} /> {t("select")}</> },
-          { key: "delete", drop: 3, node: <><Keys keys={[MOD, "⌦"]} /> {t("delete")}</> },
+          { key: "delete", drop: 3, node: <><Keys keys={[MOD, IS_MAC ? "⌫" : "⌦"]} /> {t("delete")}</> },
         ]
       : []),
     ...(source === "local" || source === "web" || source === "github-stars"
@@ -3834,6 +4227,32 @@ export default function App() {
     });
   }, []);
 
+  // the scopes share the tab row while both fit (#10). The hidden copy keeps
+  // their width measurable while they sit under the search box, so the
+  // choice cannot flip back and forth. Measured on every render and resize.
+  const tabRowRef = useRef<HTMLDivElement>(null);
+  const tabGroupRef = useRef<HTMLSpanElement>(null);
+  const subMeasureRef = useRef<HTMLSpanElement>(null);
+  const [rowFits, setRowFits] = useState(true);
+  const [, setWinTick] = useState(0);
+  useEffect(() => {
+    const onResize = () => setWinTick((n) => n + 1);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  useLayoutEffect(() => {
+    const row = tabRowRef.current;
+    const tabs = tabGroupRef.current;
+    const sub = subMeasureRef.current;
+    if (!row || !tabs || !sub) return;
+    const cs = getComputedStyle(row);
+    const room = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const need =
+      tabs.getBoundingClientRect().width + (parseFloat(cs.columnGap) || 0) + sub.getBoundingClientRect().width;
+    const fits = need <= room;
+    if (fits !== rowFits) setRowFits(fits);
+  });
+
   // a fresh install opens here: what magpie does, then whether to download
   // the semantic model (#8). Nothing is downloaded before this is answered.
   if (status?.semantic === "undecided") {
@@ -3853,13 +4272,69 @@ export default function App() {
     );
   }
 
+  // the scopes (Local, Web) or the sort (Stars): in the tab row, under the
+  // search box, or as the hidden copy that only measures their width
+  const subItems: { id: string; label: string; on: boolean; pick: () => void; title: string }[] =
+    source === "local"
+      ? SCOPES.map((s) => ({
+          id: s.id,
+          label: s.label,
+          on: localScope === s.id,
+          pick: () => setScope(s.id),
+          title: tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) }),
+        }))
+      : source === "web"
+        ? WEB_SCOPES.map((s) => ({
+            id: s.id,
+            label: s.label,
+            on: webScope === s.id,
+            pick: () => setWebScope(s.id),
+            title: tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) }),
+          }))
+        : source === "github-stars"
+          ? SORTS.map((s) => ({
+              id: s.id,
+              label: s.label,
+              on: repoSort === s.id,
+              pick: () => {
+                setRepoSort(s.id);
+                localStorage.setItem("magpie.sort", s.id);
+                inputRef.current?.focus();
+              },
+              title: tf("Sort by {s}", { s: t(s.label) }),
+            }))
+          : [];
+  const subUnder = scopePlaceOn === "under" || !rowFits;
+  const subGroup = (where: "row" | "under" | "measure") => {
+    if (subItems.length === 0) return null;
+    const live = where !== "measure";
+    return (
+      <span
+        className={`sort-group ${where === "under" ? "under" : "row"} ${live ? "" : "measure"}`}
+        ref={live ? undefined : subMeasureRef}
+        aria-hidden={live ? undefined : true}
+      >
+        {subItems.map((s) => (
+          <button
+            key={s.id}
+            className={`source ${s.on ? "active" : ""}`}
+            onClick={live ? s.pick : undefined}
+            tabIndex={-1}
+            title={live ? s.title : undefined}
+          >
+            {t(s.label)}
+          </button>
+        ))}
+      </span>
+    );
+  };
+
   return (
     <div
       className={`panel ${showSettings ? "settings-mode" : ""} ${
         paneLaidOut ? "preview-open" : ""
       }`}
       style={{
-        minWidth: paneCatchingUp ? WINDOW_WIDTH_PREVIEW : undefined,
         "--thumb-size": `${thumbSize}px`,
         "--thumb-fit": thumbFit,
       } as CSSProperties}
@@ -3867,71 +4342,35 @@ export default function App() {
       ref={panelRef}
       onKeyDown={onKeyDown}
     >
-      <div className="source-row" data-tauri-drag-region>
-        {sources.map((s, i) => (
-          <button
-            key={s.id}
-            className={`source ${i === sourceIdx ? "active" : ""}`}
-            onClick={() => switchSource(i)}
-            tabIndex={-1}
-            title={
-              tabKeys === "off" || i >= 9
-                ? undefined
-                : `${tabKeys === "alt" ? (IS_MAC ? "⌥" : "Alt+") : IS_MAC ? "⌘" : "Ctrl+"}${i + 1}`
-            }
-          >
-            {t(s.label)}
-          </button>
-        ))}
-        {source === "local" && (
-          <span className="sort-group">
-            {SCOPES.map((s) => (
-              <button
-                key={s.id}
-                className={`source ${localScope === s.id ? "active" : ""}`}
-                onClick={() => setScope(s.id)}
-                tabIndex={-1}
-                title={tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) })}
-              >
-                {t(s.label)}
-              </button>
-            ))}
-          </span>
-        )}
-        {source === "web" && (
-          <span className="sort-group">
-            {WEB_SCOPES.map((s) => (
-              <button
-                key={s.id}
-                className={`source ${webScope === s.id ? "active" : ""}`}
-                onClick={() => setWebScope(s.id)}
-                tabIndex={-1}
-                title={tf("Search {s} (Shift+Tab cycles)", { s: t(s.label) })}
-              >
-                {t(s.label)}
-              </button>
-            ))}
-          </span>
-        )}
-        {source === "github-stars" && (
-          <span className="sort-group">
-            {SORTS.map((s) => (
-              <button
-                key={s.id}
-                className={`source ${repoSort === s.id ? "active" : ""}`}
-                onClick={() => {
-                  setRepoSort(s.id);
-                  localStorage.setItem("magpie.sort", s.id);
-                  inputRef.current?.focus();
-                }}
-                tabIndex={-1}
-                title={tf("Sort by {s}", { s: t(s.label) })}
-              >
-                {t(s.label)}
-              </button>
-            ))}
-          </span>
-        )}
+      {/* the tab row and the search box: the mark of the tab (in Local, of the
+          scope, "all" aside) sits faint behind both */}
+      <div className="head">
+      {bgIconOn && (
+        <span className="source-mark-band" aria-hidden="true">
+          <TabIcon key={markId} id={markId} className="source-mark" />
+        </span>
+      )}
+      <div className="source-row" ref={tabRowRef} data-tauri-drag-region>
+        <span className="tab-group" ref={tabGroupRef} data-tauri-drag-region>
+          {sources.map((s, i) => (
+            <button
+              key={s.id}
+              className={`source tab ${i === sourceIdx ? "active" : ""}`}
+              onClick={() => switchSource(i)}
+              tabIndex={-1}
+              title={
+                tabKeys === "off" || i >= 9
+                  ? undefined
+                  : `${tabKeys === "alt" ? (IS_MAC ? "⌥" : "Alt+") : IS_MAC ? "⌘" : "Ctrl+"}${i + 1}`
+              }
+            >
+              <TabIcon id={s.id} />
+              {t(s.label)}
+            </button>
+          ))}
+        </span>
+        {scopePlaceOn === "row" && subGroup("measure")}
+        {!subUnder && subGroup("row")}
       </div>
 
       <div className="input-row">
@@ -3975,6 +4414,8 @@ export default function App() {
                 ? status && status.repo_count > 0
                   ? tf("Search {n} starred repos", { n: status.repo_count })
                   : t("Search your stars")
+                : localScope === "bin"
+                  ? t(IS_WIN ? "Search the Recycle Bin by name or original folder" : "Search the Trash by name or original folder")
                 : localScope === "folders"
                   ? t("Search the indexed folders by name")
                   : localScope === "videos"
@@ -4042,10 +4483,13 @@ export default function App() {
           </svg>
         </button>
       </div>
+      {subUnder && subGroup("under")}
 
       {/* the tip or the day's couplet, right under the box it is about: below
-          the list it sat under the pins and the cards, near the footer */}
-      {tipsIdle && (
+          the list it sat under the pins and the cards, near the footer. The
+          scopes take its line when they sit under the box. Inside the head,
+          so the background icon has room behind it. */}
+      {tipsIdle && !(subUnder && subItems.length > 0) && (
         <div className="tip-row">
           {/* keyed so React swaps the node and the enter animation replays */}
           <span key={tip} className={`tip-text ${tipPhase === "out" ? "leaving" : ""}`}>
@@ -4062,12 +4506,22 @@ export default function App() {
           </span>
         </div>
       )}
+      </div>
 
       {indexHint && <div className="index-hint">{indexHint}</div>}
 
       {needsToken && !showSettings && (
         <button className="collapse-bar" onClick={() => setShowSettings(true)}>
           <span>{t("Connect GitHub to sync your stars")}</span>
+          <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      )}
+
+      {source === "github-stars" && tokenRejected && !showSettings && (
+        <button className="collapse-bar warn" onClick={() => setShowSettings(true)}>
+          <span>{t("GitHub no longer accepts your token, so stars stopped syncing. Replace it")}</span>
           <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -4123,19 +4577,40 @@ export default function App() {
               <>
                 <p className="set-eyebrow">{t("Appearance & behavior")}</p>
                 <div className="set-group">
-                  <div className="set-row">
+                  <div className="set-row stack">
                     <div className="set-label">
                       <span className="set-name">{t("Theme")}</span>
                     </div>
-                    <div className="pill-row">
-                      {THEMES.map((th) => (
-                        <button
-                          key={th}
-                          className={`source ${theme === th ? "active" : ""}`}
-                          onClick={() => setTheme(th)}
-                        >
-                          {t(th)}
-                        </button>
+                    {/* each swatch draws itself in its own theme's tokens */}
+                    <div className="swatch-groups">
+                      {THEME_GROUPS.map((g) => (
+                        <div className="swatch-group" key={g.label}>
+                          <span className="swatch-group-name">{t(g.label)}</span>
+                          <div className="swatch-list">
+                            {g.themes.map((th) => (
+                              <button
+                                key={th}
+                                className={`swatch ${theme === th ? "active" : ""}`}
+                                aria-pressed={theme === th}
+                                onClick={() => setTheme(th)}
+                              >
+                                {th === "auto" ? (
+                                  <span className="swatch-mini auto">
+                                    <span data-theme="light" />
+                                    <span data-theme="dark" />
+                                  </span>
+                                ) : (
+                                  <span className="swatch-mini" data-theme={th}>
+                                    <i />
+                                    <i />
+                                    <b />
+                                  </span>
+                                )}
+                                <span className="swatch-name">{t(THEME_LABEL[th])}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -4435,6 +4910,60 @@ export default function App() {
                             setTodayOn(o.on);
                             setTodayLineEnabled(o.on);
                             void refreshResults();
+                          }}
+                        >
+                          {t(o.label)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="set-row">
+                    <div className="set-label">
+                      <span className="set-name">{t("Background icon")}</span>
+                      <span className="set-desc">
+                        {t("The current tab's icon, faint, behind the search box; in Local Files, the scope's.")}
+                      </span>
+                    </div>
+                    <div className="pill-row">
+                      {[
+                        { label: "off", on: false },
+                        { label: "on", on: true },
+                      ].map((o) => (
+                        <button
+                          key={o.label}
+                          className={`source ${bgIconOn === o.on ? "active" : ""}`}
+                          onClick={() => {
+                            setBgIconOn(o.on);
+                            setBgIconEnabled(o.on);
+                          }}
+                        >
+                          {t(o.label)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="set-row">
+                    <div className="set-label">
+                      <span className="set-name">{t("Scope position")}</span>
+                      <span className="set-desc">
+                        {t("In the tab row, the scopes move under the search box when the window is too narrow for both.")}
+                      </span>
+                    </div>
+                    <div className="pill-row">
+                      {(
+                        [
+                          { label: "In the tab row", v: "row" },
+                          { label: "Under the search box", v: "under" },
+                        ] as const
+                      ).map((o) => (
+                        <button
+                          key={o.v}
+                          className={`source ${scopePlaceOn === o.v ? "active" : ""}`}
+                          onClick={() => {
+                            setScopePlaceOn(o.v);
+                            setScopePlace(o.v);
                           }}
                         >
                           {t(o.label)}
@@ -5131,6 +5660,14 @@ export default function App() {
                             <span className="folder-path" title={f.path}>
                               {f.path}
                             </span>
+                            {f.unreachable && (
+                              <span
+                                className="folder-unreachable"
+                                title={t("Could not open this folder at the last scan (offline share or unplugged drive). Its files stay searchable; the next scan updates them once it is back.")}
+                              >
+                                {t("Unreachable")}
+                              </span>
+                            )}
                             <span className="folder-count">{f.file_count}</span>
                             <button
                               className="folder-remove"
@@ -5873,7 +6410,9 @@ export default function App() {
                         <span className="set-name">GitHub</span>
                         <span className="set-desc">
                           {status?.has_token
-                            ? tokenEditing
+                            ? tokenRejected
+                              ? t("GitHub no longer accepts this token: it was revoked or has expired. Paste a new one.")
+                              : tokenEditing
                               ? t("Paste a new token to replace the current one.")
                               : t("Connected. Your stars sync from this account.")
                             : t(
@@ -5881,7 +6420,11 @@ export default function App() {
                               )}
                         </span>
                       </div>
-                      {status?.has_token && status.username ? (
+                      {tokenRejected ? (
+                        <span className="conn-badge bad">
+                          <span className="conn-dot" aria-hidden="true" /> {t("token rejected")}
+                        </span>
+                      ) : status?.has_token && status.username ? (
                         <span className="conn-badge ok">
                           <span className="conn-dot" aria-hidden="true" /> {status.username}
                         </span>
@@ -5891,9 +6434,11 @@ export default function App() {
                     </div>
                     {status?.has_token && !tokenEditing && (
                       <div className="token-row">
-                        <button className="ghost-btn" onClick={() => setTokenEditing(true)}>
-                          {t("Change token")}
-                        </button>
+                        {!tokenRejected && (
+                          <button className="ghost-btn" onClick={() => setTokenEditing(true)}>
+                            {t("Change token")}
+                          </button>
+                        )}
                         <button
                           className="danger-btn"
                           onClick={disconnectGithub}
@@ -5908,7 +6453,7 @@ export default function App() {
                         {t("The token and the star index are removed from this computer. Nothing changes on GitHub.")}
                       </p>
                     )}
-                    {(!status?.has_token || tokenEditing) && (
+                    {(!status?.has_token || tokenEditing || tokenRejected) && (
                     <div className="token-row">
                       <input
                         className="token-input"
@@ -6076,6 +6621,12 @@ export default function App() {
                         <button
                           className="danger-btn"
                           onClick={async () => {
+                            // asks twice, like Disconnect: it cannot be undone
+                            if (!clearClipsArmed) {
+                              setClearClipsArmed(true);
+                              return;
+                            }
+                            setClearClipsArmed(false);
                             try {
                               await invoke("clear_clips_now");
                               await refreshStatus();
@@ -6083,8 +6634,9 @@ export default function App() {
                               setLastError(String(e));
                             }
                           }}
+                          onBlur={() => setClearClipsArmed(false)}
                         >
-                          {t("Clear")}
+                          {clearClipsArmed ? t("Click again to clear") : t("Clear")}
                         </button>
                       </div>
                     </>
@@ -6660,6 +7212,34 @@ export default function App() {
                       )}
                     </div>
                   </>
+                ) : r.kind === "bin" ? (
+                  <>
+                    <div className="row-main">
+                      <span className="row-title">{r.name}</span>
+                      <span className="row-sub">{r.original_dir ?? t("Original location unknown")}</span>
+                    </div>
+                    <div className="row-meta">
+                      {/* every bin row says where it is: these are not files on disk */}
+                      <span className="app-badge bin-badge">{t(BIN_LABEL)}</span>
+                      {r.deleted > 0 && relTimeUnix(r.deleted) && (
+                        <span
+                          className="mono"
+                          title={tf("deleted {d}", { d: new Date(r.deleted * 1000).toISOString().slice(0, 10) })}
+                        >
+                          {relTimeUnix(r.deleted)}
+                        </span>
+                      )}
+                      {r.is_dir ? <span>{t("folder")}</span> : r.ext && <span>{r.ext}</span>}
+                      {r.size != null && <span className="mono">{formatSize(r.size)}</span>}
+                    </div>
+                  </>
+                ) : r.kind === "bin-hint" ? (
+                  <div className="row-main bin-hint">
+                    <span className="row-title">
+                      <TabIcon id="bin" />
+                      {tf(IS_WIN ? "{n} more in the Recycle Bin" : "{n} more in the Trash", { n: r.count })}
+                    </span>
+                  </div>
                 ) : r.kind === "repo" ? (
                   <>
                     <div className="row-main">
@@ -6733,16 +7313,17 @@ export default function App() {
             ))}
           </div>
           </div>
-          {/* outside .body-row, which is the action menu's positioning box:
+          {/* the demo only (the app gives the pane its own window, #27).
+              Outside .body-row, which is the action menu's positioning box:
               the pane sits in the panel's right padding, full height, not
               over the list (#11) */}
           {paneLaidOut && (
             <PreviewPane
-              hit={results[selected]}
+              hit={selHit}
               data={preview}
               query={query}
-              clipShown={clipShown}
-              revealed={revealed}
+              clipText={selHit?.kind === "clip" ? clipShown(selHit) : null}
+              revealed={selHit?.kind === "clip" && revealed.has(selHit.id)}
               onReveal={toggleReveal}
               origin={origin}
               webInfo={webInfo}
@@ -6758,7 +7339,7 @@ export default function App() {
         )
       )}
 
-      {!needsToken && !showSettings && results.length === 0 && query.trim() !== "" && !noteHit && !wsNaming && !scriptOut && (
+      {!(source === "local" && localScope === "bin" && binCompleted !== query) && !needsToken && !showSettings && results.length === 0 && query.trim() !== "" && !noteHit && !wsNaming && !scriptOut && (
         <div className="empty">
           {source === "github-stars"
             ? t("No matches in your stars")
@@ -6766,10 +7347,28 @@ export default function App() {
               ? t("No matching bookmarks or history")
               : source === "clips"
                 ? t("No matching clips")
-                : t("No matches in indexed folders")}
+                : localScope === "bin"
+                  ? tf("No matches in {bin}", { bin: t(BIN_LABEL) })
+                  : t("No matches in indexed folders")}
         </div>
       )}
 
+      {/* macOS: the Trash is readable only with Full Disk Access; nothing
+          else in magpie needs it, so it is asked for here and only here */}
+      {binNoAccess && source === "local" && localScope === "bin" && !showSettings && (
+        <div className="access-row">
+          <span className="access-text">
+            {t("Reading the Trash needs Full Disk Access: allow magpie in System Settings → Privacy & Security → Full Disk Access, and reopen magpie if asked")}
+          </span>
+          <button
+            className="ghost-btn"
+            tabIndex={-1}
+            onClick={() => invoke("open_full_disk_access_settings").catch((e) => setLastError(String(e)))}
+          >
+            {t("Open System Settings")}
+          </button>
+        </div>
+      )}
       {needsAccess && !showSettings && (
         <div className="access-row">
           <span className="access-text">
@@ -7181,11 +7780,32 @@ function AppIcon({ target, name }: { target: string; name: string }) {
   return <span className="app-icon app-monogram">{first}</span>;
 }
 
-function PreviewPane({
+/// What the preview pane draws for one selected row. Plain data, so the
+/// palette can send it to the pane's own window (#27) as an event.
+export interface PreviewModel {
+  hit: Hit;
+  /// what get_preview fetched for the row; null while it is still coming
+  data: Record<string, unknown> | null;
+  query: string;
+  /// a clip's text as the palette shows it: masked unless revealed
+  clipText: string | null;
+  /// a masked clip the user chose to see in full (#6)
+  revealed: boolean;
+  origin: FileOrigin | null;
+  webInfo: WebInfo | null;
+  folderFiles: FolderFile[] | null;
+  /// the palette's look, which the pane's window follows
+  look: { theme: Theme; lang: "en" | "zh"; radius: string | null };
+}
+
+/// A click in the pane's window, for the palette to carry out.
+export type PreviewAction = { kind: "reveal"; id: number } | { kind: "open-page"; url: string };
+
+export function PreviewPane({
   hit,
   data,
   query,
-  clipShown,
+  clipText,
   revealed,
   onReveal,
   origin,
@@ -7196,8 +7816,8 @@ function PreviewPane({
   hit: Hit | undefined;
   data: Record<string, unknown> | null;
   query: string;
-  clipShown: (c: ClipHit) => string;
-  revealed: ReadonlySet<number>;
+  clipText: string | null;
+  revealed: boolean;
   onReveal: (id: number) => void;
   origin: FileOrigin | null;
   webInfo: WebInfo | null;
@@ -7238,7 +7858,8 @@ function PreviewPane({
       ) : hit.kind === "clip" ? (
         <>
           <p className="pv-title">{t("Clipboard entry")}</p>
-          <pre className="pv-text">{clipShown(hit)}</pre>
+          {/* never the full text of a masked clip unless the palette says so */}
+          <pre className="pv-text">{clipText ?? hit.masked ?? hit.content}</pre>
           <p className="pv-meta">
             {relTimeUnix(hit.last_copied)} · ×{hit.copy_count}
             {hit.masked != null && (
@@ -7249,7 +7870,7 @@ function PreviewPane({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => onReveal(hit.id)}
                 >
-                  {revealed.has(hit.id) ? t("Hide the full text") : t("Show the full text")}
+                  {revealed ? t("Hide the full text") : t("Show the full text")}
                 </button>
               </>
             )}
@@ -7360,7 +7981,7 @@ function PreviewPane({
             </pre>
           )}
         </>
-      ) : hit.kind === "file" && data?.kind === "image" &&
+      ) : (hit.kind === "file" || hit.kind === "bin") && data?.kind === "image" &&
         (typeof data.image === "string" || (typeof data.text === "string" && data.text)) ? (
         <>
           {typeof data.image === "string" && (
@@ -7377,13 +7998,13 @@ function PreviewPane({
             </>
           )}
         </>
-      ) : hit.kind === "file" && data?.kind === "text" && typeof data.text === "string" ? (
+      ) : (hit.kind === "file" || hit.kind === "bin") && data?.kind === "text" && typeof data.text === "string" ? (
         <pre className="pv-text" dir="auto">
           {data.clipped_head ? "… " : ""}
           {highlightQuery(data.text, query)}
           {data.clipped_tail ? " …" : ""}
         </pre>
-      ) : hit.kind === "file" && data?.kind === "archive" && typeof data.text === "string" ? (
+      ) : (hit.kind === "file" || hit.kind === "bin") && data?.kind === "archive" && typeof data.text === "string" ? (
         // a zip: what it holds, the name that matched in view
         <>
           <p className="pv-meta">
@@ -7423,12 +8044,23 @@ function PreviewPane({
             )}
           </div>
         </>
-      ) : data == null ? (
+      ) : data == null && !(hit.kind === "bin" && hit.is_dir) ? (
         // still loading (a local file waits for the selection to rest): the
         // index's thumbnail stands in, so the pane is not blank meanwhile
         (hit.kind === "file" || hit.kind === "video") && hit.thumb ? (
           <img className="pv-image pv-placeholder" src={`data:image/jpeg;base64,${hit.thumb}`} alt="" />
         ) : null
+      ) : hit.kind === "bin" ? (
+        // a folder, a binary, an empty file: where it was and when it went
+        <>
+          <p className="pv-title">{hit.name}</p>
+          <p className="pv-meta mono-wrap">{hit.original_dir ?? t("Original location unknown")}</p>
+          <p className="pv-meta">
+            {[t(BIN_LABEL), hit.size != null ? formatSize(hit.size) : null, hit.deleted > 0 ? relTimeUnix(hit.deleted) : null]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </>
       ) : hit.kind === "file" || hit.kind === "video" ? (
         // nothing to render inline (a binary, an empty file, a video with
         // no ffmpeg at hand): the facts about the file instead of a blank

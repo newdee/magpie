@@ -323,9 +323,15 @@ pub(crate) async fn add_folder(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<Vec<FolderInfo>, String> {
+    // the disk first, without the database lock: on a share that does not
+    // answer this takes tens of seconds, and searches wait on that lock
+    let canonical = tauri::async_runtime::spawn_blocking(move || files::canonical_dir(&path))
+        .await
+        .map_err(err_str)?
+        .map_err(err_str)?;
     let out = {
         let conn = state.db.lock().await;
-        files::add_folder(&conn, &path).map_err(err_str)?;
+        files::register_folder(&conn, &canonical).map_err(err_str)?;
         files::list_folders(&conn).map_err(err_str)?
     };
     rewatch(&app);
@@ -343,11 +349,20 @@ pub(crate) async fn add_folders(
     state: State<'_, AppState>,
     paths: Vec<String>,
 ) -> Result<(Vec<FolderInfo>, Vec<String>), String> {
+    // the disk first, without the database lock (see add_folder)
+    let checked: Vec<(String, anyhow::Result<String>)> = tauri::async_runtime::spawn_blocking(move || {
+        paths.into_iter().map(|p| { let c = files::canonical_dir(&p); (p, c) }).collect()
+    })
+    .await
+    .map_err(err_str)?;
     let (out, failed) = {
         let conn = state.db.lock().await;
-        let failed: Vec<String> = paths
+        let failed: Vec<String> = checked
             .iter()
-            .filter_map(|p| files::add_folder(&conn, p).err().map(|e| format!("{p}: {e}")))
+            .filter_map(|(p, c)| match c {
+                Ok(c) => files::register_folder(&conn, c).err().map(|e| format!("{p}: {e}")),
+                Err(e) => Some(format!("{p}: {e}")),
+            })
             .collect();
         (files::list_folders(&conn).map_err(err_str)?, failed)
     };
@@ -438,10 +453,16 @@ pub(crate) async fn rebuild_folder(
     if state.local_indexing.load(Ordering::SeqCst) {
         return Err("indexing is running; try again when it finishes".into());
     }
-    {
-        let conn = state.db.lock().await;
-        files::clear_folder_files(&conn, folder_id).map_err(err_str)?;
-    }
+    // its own connection on a blocking thread: the check that the folder
+    // opens can take tens of seconds on a share that does not answer, and
+    // searches wait on the shared connection's lock
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<()> {
+        files::clear_folder_files(&db::open(&db_path)?, folder_id)
+    })
+    .await
+    .map_err(err_str)?
+    .map_err(err_str)?;
     spawn_local_index(app);
     Ok(())
 }
@@ -466,12 +487,46 @@ pub(crate) fn rescan_minutes(app: &AppHandle) -> u64 {
         .unwrap_or(DEFAULT_RESCAN_MINUTES)
 }
 
+/// Rebuild the watcher when a root opened by the last full walk is missing: one could not be watched when it was built (a share
+/// offline, a drive not yet mounted) and is back now. Blocks while a watch on a
+/// share that still does not answer times out: call it off the async threads.
+fn rewatch_if_partial(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.watch_status.lock().unwrap().as_str() != "watching" {
+        return; // off, or the watcher itself failed: nothing to retry here
+    }
+    let Some(registered) = db::open(&state.db_path).ok().and_then(|c| files::list_folders(&c).ok()) else {
+        return;
+    };
+    let missing = {
+        let watched = state.watched_folders.lock().unwrap();
+        registered.iter().any(|f| !f.unreachable && !watched.contains(&f.path))
+    };
+    if missing {
+        rewatch_now(app);
+    }
+}
+
+/// One watcher rebuild at a time, each reading the folder list once it
+/// holds this: whichever finishes last read the list last, so the watcher
+/// matches the latest list whatever order the rebuilds were asked in.
+static REWATCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// [`rewatch_now`] on a blocking thread, not waited for: a watch on a share
+/// that does not answer waits for the network to give up (tens of seconds),
+/// which the app's start and the folder commands must not.
+pub(crate) fn rewatch(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || rewatch_now(&app));
+}
+
 /// Watch every registered folder. Events land in `pending`; the ticker
 /// turns them into scoped re-indexes. Called at startup and whenever the
 /// folder list or the switch changes: a fresh watcher replaces the old one
-/// each time, and switching off simply drops it.
-pub(crate) fn rewatch(app: &AppHandle) {
+/// each time, and switching off simply drops it. Blocks (see [`rewatch`]).
+fn rewatch_now(app: &AppHandle) {
     use notify::Watcher;
+    let _one = REWATCH.lock().unwrap_or_else(|e| e.into_inner());
     let state = app.state::<AppState>();
     let conn = db::open(&state.db_path).ok();
     let enabled = conn
@@ -482,7 +537,7 @@ pub(crate) fn rewatch(app: &AppHandle) {
     if !enabled {
         *state.watcher.lock().unwrap() = None;
         *state.watch_status.lock().unwrap() = String::new();
-        state.watched_folders.store(0, Ordering::SeqCst);
+        state.watched_folders.lock().unwrap().clear();
         return;
     }
     let folders = conn.as_ref().and_then(|c| files::list_folders(c).ok()).unwrap_or_default();
@@ -511,19 +566,21 @@ pub(crate) fn rewatch(app: &AppHandle) {
             log::warn!("file watcher unavailable: {e}");
             *state.watcher.lock().unwrap() = None;
             *state.watch_status.lock().unwrap() = format!("failed: {e}");
-            state.watched_folders.store(0, Ordering::SeqCst);
+            state.watched_folders.lock().unwrap().clear();
             return;
         }
     };
-    let mut watched = 0usize;
+    let mut watched = std::collections::HashSet::new();
     for f in &folders {
         match watcher.watch(Path::new(&f.path), notify::RecursiveMode::Recursive) {
-            Ok(()) => watched += 1,
+            Ok(()) => {
+                watched.insert(f.path.clone());
+            }
             Err(e) => log::warn!("file watcher: cannot watch {}: {e}", f.path),
         }
     }
-    log::info!("file watcher on {watched} of {} folders", folders.len());
-    state.watched_folders.store(watched, Ordering::SeqCst);
+    log::info!("file watcher on {} of {} folders", watched.len(), folders.len());
+    *state.watched_folders.lock().unwrap() = watched;
     *state.watch_status.lock().unwrap() = "watching".into();
     // the old watcher (if any) drops here and stops reporting
     *state.watcher.lock().unwrap() = Some(watcher);
@@ -562,7 +619,9 @@ pub(crate) async fn set_watch(app: AppHandle, state: State<'_, AppState>, enable
         let conn = state.db.lock().await;
         db::meta_set(&conn, "watch_enabled", if enabled { "1" } else { "0" }).map_err(err_str)?;
     }
-    rewatch(&app);
+    // waited for, so the status read right after shows the switch applied
+    let again = app.clone();
+    tauri::async_runtime::spawn_blocking(move || rewatch_now(&again)).await.map_err(err_str)?;
     if enabled {
         spawn_local_index(app);
     }
@@ -620,6 +679,7 @@ pub(crate) fn start_local_index(app: AppHandle, scope: Scope) -> bool {
         return false;
     }
     let running = state.local_indexing.clone();
+    let full = matches!(scope, Scope::All);
     let embedder = state.embedder.clone();
     let siglip = state.siglip.clone();
     let db_path = state.db_path.clone();
@@ -672,6 +732,12 @@ pub(crate) fn start_local_index(app: AppHandle, scope: Scope) -> bool {
                 // the model's own catch-up then embeds them
                 ensure_image_model(&app);
                 spawn_ocr_index(app.clone());
+                if full {
+                    // a share that was offline when the watcher started is
+                    // watched once a full walk finds it back
+                    let again = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || rewatch_if_partial(&again));
+                }
                 let _ = app.emit("local-done", v);
             }
             Ok(Err(e)) => {

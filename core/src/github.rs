@@ -40,6 +40,26 @@ struct ApiRepo {
     pushed_at: Option<String>,
 }
 
+/// GitHub answered 401: the token was revoked, expired or mistyped. Every
+/// request maps that status to this one error, so a caller can tell it from
+/// a network or rate-limit failure and ask for a new token instead of
+/// retrying with the old one.
+#[derive(Debug)]
+pub struct TokenRejected;
+
+impl std::fmt::Display for TokenRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GitHub rejected the token (401): it was revoked or has expired")
+    }
+}
+
+impl std::error::Error for TokenRejected {}
+
+/// Whether `e`, or an error it wraps, is GitHub turning the token down.
+pub fn is_token_rejected(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<TokenRejected>())
+}
+
 pub enum ReadmeResult {
     /// New content + its ETag.
     Fresh(String, Option<String>),
@@ -84,9 +104,6 @@ impl GithubClient {
             .headers(self.auth_headers("application/vnd.github+json")?)
             .send()
             .await?;
-        if resp.status() == StatusCode::UNAUTHORIZED {
-            bail!("token rejected by GitHub (401)");
-        }
         let resp = check_rate_limit(resp)?;
         Ok(resp.json::<User>().await?.login)
     }
@@ -165,27 +182,58 @@ impl GithubClient {
     }
 }
 
-/// Surface rate-limit exhaustion with the reset time instead of a generic error.
+/// Surface a rejected token and rate-limit exhaustion (with the reset time)
+/// instead of a generic error.
 fn check_rate_limit(resp: reqwest::Response) -> Result<reqwest::Response> {
-    let status = resp.status();
+    check_status(resp.status(), resp.headers())?;
+    Ok(resp)
+}
+
+fn check_status(status: StatusCode, headers: &HeaderMap) -> Result<()> {
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(TokenRejected.into());
+    }
     if status == StatusCode::FORBIDDEN || status == StatusCode::TOO_MANY_REQUESTS {
-        let remaining = resp
-            .headers()
-            .get("x-ratelimit-remaining")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("?");
-        if remaining == "0" {
-            let reset = resp
-                .headers()
-                .get("x-ratelimit-reset")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("?");
-            bail!("GitHub rate limit exhausted; resets at unix {reset}");
+        let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("?");
+        if header("x-ratelimit-remaining") == "0" {
+            bail!("GitHub rate limit exhausted; resets at unix {}", header("x-ratelimit-reset"));
         }
         bail!("GitHub returned {status}");
     }
     if !status.is_success() {
         bail!("GitHub returned {status}");
     }
-    Ok(resp)
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_static(v));
+        }
+        h
+    }
+
+    #[test]
+    fn a_401_is_a_rejected_token_and_nothing_else_is() {
+        let none = HeaderMap::new();
+        let e = check_status(StatusCode::UNAUTHORIZED, &none).unwrap_err();
+        assert!(is_token_rejected(&e));
+        assert!(is_token_rejected(&e.context("star sync")), "found through added context");
+        let limited = headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1700000000")]);
+        let e = check_status(StatusCode::FORBIDDEN, &limited).unwrap_err();
+        assert_eq!(e.to_string(), "GitHub rate limit exhausted; resets at unix 1700000000");
+        assert!(!is_token_rejected(&e));
+        for status in [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::NOT_FOUND] {
+            let e = check_status(status, &none).unwrap_err();
+            assert_eq!(e.to_string(), format!("GitHub returned {status}"));
+            assert!(!is_token_rejected(&e), "{status}");
+        }
+        assert!(check_status(StatusCode::OK, &none).is_ok());
+        assert!(!is_token_rejected(&anyhow!("error sending request")), "a network failure keeps the token");
+    }
 }

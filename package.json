@@ -6,7 +6,7 @@
       "esbuild"
     ]
   },
-  "version": "0.6.12",
+  "version": "0.6.19",
   "type": "module",
   "scripts": {
     "dev": "vite",

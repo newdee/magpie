@@ -49,7 +49,7 @@ const FESTIVALS: &[(&str, &[&str], i32, usize)] = &[
 /// Verse for each solar term, five couplets to a term, in calendar order from
 /// 立春. Every line, author and title was checked against published texts
 /// before it went in; attributions in doubt (李白《立冬》, among others)
-/// were left out. See docs/ACCEPTANCE.md.
+/// were left out (the check: `git show 8cfe913:docs/ACCEPTANCE.md`).
 pub const TERM_POEMS: [(&str, [(&str, &str); 5]); 24] = [
     ("立春", [
         ("律回岁晚冰霜少，春到人间草木知。", "宋·张栻《立春偶成》"),

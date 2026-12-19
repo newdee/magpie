@@ -138,6 +138,7 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
     let last_sync = db::meta_get(&conn, "last_sync").map_err(err_str)?;
     let username = db::meta_get(&conn, "username").map_err(err_str)?;
     let has_token = db::meta_get(&conn, "token").map_err(err_str)?.is_some();
+    let token_rejected = has_token && db::token_rejected(&conn).map_err(err_str)?;
     let embedded = db::repo_chunk_hashes(&conn).map_err(err_str)?.len();
     let max_file_mb = db::meta_get(&conn, "max_file_mb")
         .map_err(err_str)?
@@ -163,7 +164,7 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
         .map(|v| v != "0")
         .unwrap_or(true);
     let watch_status = state.watch_status.lock().unwrap().clone();
-    let watched_folders = state.watched_folders.load(Ordering::SeqCst);
+    let watched_folders = state.watched_folders.lock().unwrap().len();
     let rescan_every = db::meta_get(&conn, "rescan_minutes")
         .ok()
         .flatten()
@@ -229,6 +230,7 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
         "last_sync": last_sync,
         "username": username,
         "has_token": has_token,
+        "token_rejected": token_rejected,
         "model": state.model_status.lock().unwrap().clone(),
         "semantic": magpie_core::semantic::choice(&conn, &state.model_dir)
             .map(|c| c.as_str())
@@ -256,6 +258,9 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
             .unwrap_or(false),
         "term_notify": term_notify_on(&conn),
         "window_corners": WINDOW_CORNERS.get().copied(),
+        // the preview pane in a window of its own beside the palette (#27);
+        // false where windows cannot be placed (GTK on Wayland)
+        "preview_window": crate::preview_window::preview_has_window(),
         // Wayland: how the summon key is bound (None elsewhere)
         "wayland_hotkey": wayland_hotkey::status(),
         // the tips on the empty box join in on the first day of a term
@@ -269,8 +274,9 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
     }))
 }
 
-/// Change the file-size cap (MB, 0 = unlimited) and rebuild the local index:
+/// Change the file-size cap (MB, 0 = unlimited) and read every file again:
 /// mtime-based increments would miss files the old cap truncated or skipped.
+/// The rows stay (files::reread_all), so an offline folder loses nothing.
 #[tauri::command]
 pub(crate) async fn set_max_file_mb(
     app: AppHandle,
@@ -283,7 +289,7 @@ pub(crate) async fn set_max_file_mb(
     {
         let conn = state.db.lock().await;
         db::meta_set(&conn, "max_file_mb", &mb.to_string()).map_err(err_str)?;
-        conn.execute("DELETE FROM files", []).map_err(err_str)?;
+        files::reread_all(&conn).map_err(err_str)?;
     }
     spawn_local_index(app);
     Ok(())

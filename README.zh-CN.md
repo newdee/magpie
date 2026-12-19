@@ -255,7 +255,7 @@ cargo test --locked --workspace
 pnpm tauri build --no-bundle
 ```
 
-本分支的 CI 构建 Windows 便携版。经批准的发布流程可准备 NSIS 草稿。保留上游 macOS 和 Linux 源码。
+本分支的 CI 构建 Windows 便携版。在 main 分支手动运行 Release 工作流，默认发布 Windows x64 安装包、便携版和校验文件。勾选附加平台可同时发布 macOS Apple Silicon 和 Linux x64 版本。
 
 ## 架构
 

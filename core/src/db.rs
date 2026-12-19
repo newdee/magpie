@@ -50,6 +50,12 @@ pub fn open_in_memory() -> Result<Connection> {
     Ok(conn)
 }
 
+/// Bring the schema up to date. Every open runs it, and the indexer, the
+/// bookmark sync and the video pass open the database at the same moment, so
+/// it runs as one write transaction: a second open waits for the first
+/// (busy_timeout) instead of interleaving with it. Several steps check and
+/// then change (drop and remake a trigger, add a missing column), and two
+/// opens interleaving them failed with `already exists` or `duplicate column`.
 fn migrate(conn: &Connection) -> Result<()> {
     use rusqlite::functions::FunctionFlags;
     conn.create_scalar_function(
@@ -66,6 +72,13 @@ fn migrate(conn: &Connection) -> Result<()> {
             Ok(crate::hebrew::index_terms(text))
         },
     )?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .context("start the migration")?;
+    migrate_steps(&tx)?;
+    tx.commit().context("commit the migration")
+}
+
+fn migrate_steps(conn: &Connection) -> Result<()> {
     // additive migration for dbs created before thumbnails existed
     let _ = conn.execute("ALTER TABLE files ADD COLUMN thumb BLOB", []);
     // mtime at which OCR last ran for this file (NULL = never); files are
@@ -367,6 +380,28 @@ fn migrate(conn: &Connection) -> Result<()> {
     )
     .context("run migrations")?;
 
+    // only a real move: the indexer's upsert writes folder_id back unchanged
+    // on every content change. A build of 2026-10-21 made it without the
+    // WHEN, so that one is remade. Only then: dropping and remaking it on
+    // every open changed the schema each time, and a write on another
+    // connection that met the change failed with "no such table: clips"
+    // (FTS5 tables do not recover from a schema change mid-statement).
+    let rev_au: Option<String> = conn
+        .query_row("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'files_rev_au'", [], |r| r.get(0))
+        .optional()?;
+    if !rev_au.is_some_and(|sql| sql.contains("WHEN")) {
+        conn.execute_batch(
+            r#"
+            DROP TRIGGER IF EXISTS files_rev_au;
+            CREATE TRIGGER files_rev_au AFTER UPDATE OF path, folder_id ON files
+            WHEN old.path IS NOT new.path OR old.folder_id IS NOT new.folder_id BEGIN
+                INSERT INTO meta(key, value) VALUES ('files_rev', '1')
+                ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+            END;
+            "#,
+        )?;
+    }
+
     // additive column migrations (SQLite has no ADD COLUMN IF NOT EXISTS):
     // clips grew image support in 0.1.19
     ensure_column(conn, "clips", "kind", "TEXT NOT NULL DEFAULT 'text'")?;
@@ -387,6 +422,8 @@ fn migrate(conn: &Connection) -> Result<()> {
         )?;
     }
     conn.execute("CREATE INDEX IF NOT EXISTS idx_files_changed ON files(changed)", [])?;
+    // the last full walk could not open the folder (files::index_folders)
+    ensure_column(conn, "folders", "unreachable", "INTEGER NOT NULL DEFAULT 0")?;
     // web preview details (#13): the earliest visit a browser still keeps,
     // and the page summary Firefox records; filled by the next history sync
     ensure_column(conn, "history", "first_visit", "INTEGER")?;
@@ -423,31 +460,8 @@ fn migrate(conn: &Connection) -> Result<()> {
         );
         "#,
     )?;
-    migrate_file_revision_trigger(conn)?;
+    repair_unc_folders(conn)?;
     migrate_hebrew_index(conn)?;
-    Ok(())
-}
-
-fn migrate_file_revision_trigger(conn: &Connection) -> Result<()> {
-    const KEY: &str = "files_rev_trigger_version";
-    if meta_get(conn, KEY)?.as_deref() == Some("1") {
-        return Ok(());
-    }
-    let tx = write_tx(conn)?;
-    if meta_get(&tx, KEY)?.as_deref() != Some("1") {
-        // Older builds may lack the WHEN clause. Repair once, atomically:
-        // repeated schema changes race live inserts on other connections.
-        tx.execute_batch(
-            "DROP TRIGGER IF EXISTS files_rev_au;
-             CREATE TRIGGER files_rev_au AFTER UPDATE OF path, folder_id ON files
-             WHEN old.path IS NOT new.path OR old.folder_id IS NOT new.folder_id BEGIN
-                 INSERT INTO meta(key, value) VALUES ('files_rev', '1')
-                 ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
-             END;",
-        )?;
-        meta_set(&tx, KEY, "1")?;
-    }
-    tx.commit()?;
     Ok(())
 }
 
@@ -456,43 +470,57 @@ fn migrate_hebrew_index(conn: &Connection) -> Result<()> {
     if meta_get(conn, KEY)?.as_deref() == Some("1") {
         return Ok(());
     }
-    let tx = write_tx(conn)?;
-    // Two connections can open the same database before either has migrated it.
-    if meta_get(&tx, KEY)?.as_deref() != Some("1") {
-        tx.execute_batch(
-            "ALTER TABLE files ADD COLUMN he_terms TEXT AS (
-                magpie_hebrew_terms(name || ' ' || path || ' ' || coalesce(content, ''))
-             ) VIRTUAL;
-             DROP TRIGGER files_ai;
-             DROP TRIGGER files_ad;
-             DROP TRIGGER files_au;
-             DROP TABLE files_fts;
-             CREATE VIRTUAL TABLE files_fts USING fts5(
-                 name, path, content, he_terms,
-                 content='files', content_rowid='id', tokenize='unicode61'
-             );
-             CREATE TRIGGER files_ai AFTER INSERT ON files BEGIN
-                 INSERT INTO files_fts(rowid, name, path, content, he_terms)
-                 VALUES (new.id, new.name, new.path, new.content, new.he_terms);
-             END;
-             CREATE TRIGGER files_ad AFTER DELETE ON files BEGIN
-                 INSERT INTO files_fts(files_fts, rowid, name, path, content, he_terms)
-                 VALUES ('delete', old.id, old.name, old.path, old.content, old.he_terms);
-             END;
-             CREATE TRIGGER files_au AFTER UPDATE ON files
-                 WHEN old.id IS NOT new.id OR old.name IS NOT new.name
-                   OR old.path IS NOT new.path OR old.content IS NOT new.content BEGIN
-                 INSERT INTO files_fts(files_fts, rowid, name, path, content, he_terms)
-                 VALUES ('delete', old.id, old.name, old.path, old.content, old.he_terms);
-                 INSERT INTO files_fts(rowid, name, path, content, he_terms)
-                 VALUES (new.id, new.name, new.path, new.content, new.he_terms);
-             END;
-             INSERT INTO files_fts(files_fts) VALUES ('rebuild');
-             INSERT INTO files_fts(files_fts, rank) VALUES ('integrity-check', 1);",
-        ).context("rebuild the file index with Hebrew search terms")?;
-        meta_set(&tx, KEY, "1")?;
-    }
-    tx.commit()?;
+    conn.execute_batch(
+        "ALTER TABLE files ADD COLUMN he_terms TEXT AS (
+            magpie_hebrew_terms(name || ' ' || path || ' ' || coalesce(content, ''))
+         ) VIRTUAL;
+         DROP TRIGGER files_ai;
+         DROP TRIGGER files_ad;
+         DROP TRIGGER files_au;
+         DROP TABLE files_fts;
+         CREATE VIRTUAL TABLE files_fts USING fts5(
+             name, path, content, he_terms,
+             content='files', content_rowid='id', tokenize='unicode61'
+         );
+         CREATE TRIGGER files_ai AFTER INSERT ON files BEGIN
+             INSERT INTO files_fts(rowid, name, path, content, he_terms)
+             VALUES (new.id, new.name, new.path, new.content, new.he_terms);
+         END;
+         CREATE TRIGGER files_ad AFTER DELETE ON files BEGIN
+             INSERT INTO files_fts(files_fts, rowid, name, path, content, he_terms)
+             VALUES ('delete', old.id, old.name, old.path, old.content, old.he_terms);
+         END;
+         CREATE TRIGGER files_au AFTER UPDATE ON files
+             WHEN old.id IS NOT new.id OR old.name IS NOT new.name
+               OR old.path IS NOT new.path OR old.content IS NOT new.content BEGIN
+             INSERT INTO files_fts(files_fts, rowid, name, path, content, he_terms)
+             VALUES ('delete', old.id, old.name, old.path, old.content, old.he_terms);
+             INSERT INTO files_fts(rowid, name, path, content, he_terms)
+             VALUES (new.id, new.name, new.path, new.content, new.he_terms);
+         END;
+         INSERT INTO files_fts(files_fts) VALUES ('rebuild');
+         INSERT INTO files_fts(files_fts, rank) VALUES ('integrity-check', 1);",
+    ).context("rebuild the file index with Hebrew search terms")?;
+    meta_set(conn, KEY, "1")?;
+    Ok(())
+}
+
+/// Folders added from a network share before issue #29 was fixed were
+/// stored as `UNC\server\share\..`: the verbatim `\\?\UNC\` with only `\\?\`
+/// cut off, a relative path that walks no files. Give them back their
+/// `\\server\share\..` form; the next walk fills them in. Should that path be
+/// in the list already, the broken row goes (it never held a file).
+fn repair_unc_folders(conn: &Connection) -> Result<()> {
+    const BROKEN: &str = "substr(path, 1, 4) = 'UNC\\'";
+    conn.execute(
+        &format!("UPDATE OR IGNORE folders SET path = '\\\\' || substr(path, 5) WHERE {BROKEN}"),
+        [],
+    )?;
+    conn.execute(
+        &format!("DELETE FROM files WHERE folder_id IN (SELECT id FROM folders WHERE {BROKEN})"),
+        [],
+    )?;
+    conn.execute(&format!("DELETE FROM folders WHERE {BROKEN}"), [])?;
     Ok(())
 }
 
@@ -537,12 +565,36 @@ pub fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether GitHub turned the stored token down (401) the last time it was
+/// used. Set by a failed sync, cleared by a sync that gets through and by a
+/// new token; while set, the launch sync does not try the dead token again.
+pub fn token_rejected(conn: &Connection) -> Result<bool> {
+    Ok(meta_get(conn, "token_rejected")?.as_deref() == Some("1"))
+}
+
+pub fn set_token_rejected(conn: &Connection, rejected: bool) -> Result<()> {
+    meta_set(conn, "token_rejected", if rejected { "1" } else { "0" })
+}
+
+/// The verdict of a sync that used `token`, recorded only while `token` is
+/// still the stored one: one statement, so a new token saved while the sync
+/// ran is never marked by the old one's 401. Returns whether it was recorded.
+pub fn set_token_rejected_for(conn: &Connection, token: &str, rejected: bool) -> Result<bool> {
+    let n = conn.execute(
+        "INSERT INTO meta(key, value)
+         SELECT 'token_rejected', ?2 WHERE (SELECT value FROM meta WHERE key = 'token') = ?1
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![token, if rejected { "1" } else { "0" }],
+    )?;
+    Ok(n > 0)
+}
+
 /// Disconnect GitHub (issue #6): the token, the account name, the star
 /// index with its READMEs and vectors, and which repos were opened. One
 /// transaction, so a crash leaves either the old account or none.
 pub fn forget_github(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute("DELETE FROM meta WHERE key IN ('token', 'username', 'last_sync')", [])?;
+    tx.execute("DELETE FROM meta WHERE key IN ('token', 'username', 'last_sync', 'token_rejected')", [])?;
     tx.execute("DELETE FROM repos", [])?; // chunks and FTS rows follow (cascade, trigger)
     tx.execute("DELETE FROM hit_stats WHERE kind = 'repo'", [])?;
     tx.commit()?;
@@ -818,6 +870,41 @@ pub fn build_fts_query(input: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Several threads open the same database at once, as the indexer, the
+    /// bookmark sync and the video pass do at startup: every open succeeds.
+    /// The migration once ran statement by statement, and two of them could
+    /// interleave (`trigger files_rev_au already exists`, `duplicate column`).
+    #[test]
+    fn concurrent_opens_all_succeed() {
+        const ROUNDS: usize = 20;
+        const THREADS: usize = 8;
+        let dir = std::env::temp_dir().join(format!("magpie-db-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut failures = Vec::new();
+        for round in 0..ROUNDS {
+            let path = dir.join(format!("r{round}.db"));
+            // a database from before the newer columns: they get added now
+            {
+                let conn = open(&path).unwrap();
+                conn.execute_batch("ALTER TABLE history DROP COLUMN description").unwrap();
+            }
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+            let handles: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    let (path, barrier) = (path.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        open(&path).map(|_| ()).map_err(|e| format!("{e:#}"))
+                    })
+                })
+                .collect();
+            failures.extend(handles.into_iter().filter_map(|h| h.join().unwrap().err()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(failures.is_empty(), "{} of {} opens failed, first: {}", failures.len(), ROUNDS * THREADS, failures[0]);
+    }
+
     #[test]
     fn hebrew_keyword_search_preserves_text_and_ranks_exact_matches_first() {
         let conn = open_in_memory().unwrap();
@@ -1034,6 +1121,95 @@ mod tests {
         assert!(all_repo_chunk_embeddings(&conn).unwrap().is_empty());
     }
 
+    fn schema_version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA schema_version", [], |r| r.get(0)).unwrap()
+    }
+
+    /// Every open runs the migration. On an up-to-date database it must not
+    /// change the schema: a change makes writes on the app's other
+    /// connections fail at random ("no such table: clips" from the FTS5
+    /// triggers), which is how a clip once refused to be deleted.
+    #[test]
+    fn opening_an_up_to_date_database_leaves_its_schema_alone() {
+        let dir = std::env::temp_dir().join(format!("magpie-schema-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("t.db");
+        let first = open(&path).unwrap();
+        let before = schema_version(&first);
+        for _ in 0..3 {
+            drop(open(&path).unwrap());
+        }
+        assert_eq!(schema_version(&first), before, "an open changed the schema");
+        drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #29: folders stored as `UNC\server\share` get their
+    /// `\\server\share` form back on the next open; a broken row whose
+    /// repaired path is listed already goes, with its files; other folders
+    /// stay as they were.
+    #[test]
+    fn broken_unc_folders_are_repaired_on_open() {
+        let dir = std::env::temp_dir().join(format!("magpie-unc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("t.db");
+        let conn = open(&path).unwrap();
+        conn.execute_batch(
+            r"INSERT INTO folders(path) VALUES ('UNC\nas\share\docs'), ('UNC\nas\music'),
+                  ('\\nas\music'), ('C:\Users\a'), ('/Volumes/share');
+              INSERT INTO files(folder_id, path, name, size, mtime)
+                  SELECT id, 'UNC\nas\music\x.mp3', 'x.mp3', 1, 1 FROM folders WHERE path = 'UNC\nas\music';",
+        )
+        .unwrap();
+        drop(conn);
+        let conn = open(&path).unwrap();
+        let mut folders: Vec<String> = conn
+            .prepare("SELECT path FROM folders ORDER BY path")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        folders.sort();
+        let mut want = vec![r"/Volumes/share", r"C:\Users\a", r"\\nas\music", r"\\nas\share\docs"];
+        want.sort();
+        assert_eq!(folders, want);
+        let files: i64 = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0)).unwrap();
+        assert_eq!(files, 0, "the broken duplicate's file went with it");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The 2026-10-21 build made files_rev_au without its WHEN: that one is
+    /// still remade, once.
+    #[test]
+    fn the_old_files_rev_au_is_remade_with_its_when_once() {
+        let dir = std::env::temp_dir().join(format!("magpie-revau-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("t.db");
+        let conn = open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TRIGGER files_rev_au;
+             CREATE TRIGGER files_rev_au AFTER UPDATE OF path, folder_id ON files BEGIN
+                 INSERT INTO meta(key, value) VALUES ('files_rev', '1')
+                 ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+             END;",
+        )
+        .unwrap();
+        drop(conn);
+        let trigger = |c: &Connection| -> String {
+            c.query_row("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'files_rev_au'", [], |r| r.get(0))
+                .unwrap()
+        };
+        let conn = open(&path).unwrap();
+        assert!(trigger(&conn).contains("WHEN"), "the old trigger was remade");
+        let after_fix = schema_version(&conn);
+        drop(open(&path).unwrap());
+        assert_eq!(schema_version(&conn), after_fix, "and only once");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn write_tx_waits_for_another_writer_where_a_deferred_one_fails() {
         let dir = std::env::temp_dir().join(format!("magpie-busy-{}", std::process::id()));
@@ -1090,6 +1266,22 @@ mod tests {
         for (k, v) in [("token", "t"), ("username", "alice"), ("last_sync", "1"), ("ui_lang", "zh")] {
             meta_set(&conn, k, v).unwrap();
         }
+        assert!(!token_rejected(&conn).unwrap(), "unmarked until a 401");
+        set_token_rejected(&conn, true).unwrap();
+        assert!(token_rejected(&conn).unwrap(), "the verdict reads back");
+        set_token_rejected(&conn, false).unwrap();
+        assert!(!token_rejected(&conn).unwrap(), "and clears");
+        meta_set(&conn, "token_rejected", "garbage").unwrap();
+        assert!(!token_rejected(&conn).unwrap(), "an unreadable verdict is no verdict: the launch sync runs");
+        // a verdict counts only for the token stored now
+        set_token_rejected(&conn, false).unwrap();
+        assert!(!set_token_rejected_for(&conn, "old", true).unwrap(), "a replaced token's 401");
+        assert!(!token_rejected(&conn).unwrap(), "does not mark the new token");
+        assert!(set_token_rejected_for(&conn, "t", true).unwrap());
+        assert!(token_rejected(&conn).unwrap(), "the stored token's 401 does");
+        assert!(set_token_rejected_for(&conn, "t", false).unwrap());
+        assert!(!token_rejected(&conn).unwrap(), "and its success clears it");
+        set_token_rejected(&conn, true).unwrap();
         crate::frecency::record_use(&conn, "repo", "https://github.com/alice/scraper", 1).unwrap();
         crate::frecency::record_use(&conn, "app", "notepad", 1).unwrap();
 
@@ -1097,9 +1289,10 @@ mod tests {
         assert_eq!(repo_count(&conn).unwrap(), 0);
         assert!(fts_search(&conn, "scraping", 10).unwrap().is_empty());
         assert!(all_repo_chunk_embeddings(&conn).unwrap().is_empty());
-        for k in ["token", "username", "last_sync"] {
+        for k in ["token", "username", "last_sync", "token_rejected"] {
             assert_eq!(meta_get(&conn, k).unwrap(), None, "{k}");
         }
+        assert!(!token_rejected(&conn).unwrap(), "a new account starts unrejected");
         assert_eq!(meta_get(&conn, "ui_lang").unwrap().as_deref(), Some("zh"), "other settings stay");
         let kinds: Vec<String> = conn
             .prepare("SELECT kind FROM hit_stats")

@@ -1,6 +1,6 @@
 # Magpie Plus OCR and Windows builds
 
-Magpie Plus targets Windows 11 x64 with Tauri/WebView2, system Tesseract and ONNX Runtime. Windows ARM64 is optional when justified. The fork CI builds a Windows portable artifact. A manually dispatched version tag can build a Windows NSIS draft after release authorization. The fork has no updater plugin, feed or artifact generation. Upstream downloads and build assets retain their original locations.
+Magpie Plus targets Windows 11 x64 with Tauri/WebView2, system Tesseract and ONNX Runtime. Windows ARM64 is optional when justified. The fork CI builds a Windows portable artifact. Running Release manually from main publishes the installer and ZIP, optionally alongside macOS and Linux bundles. The fork has no updater plugin, feed or artifact generation. Upstream downloads and build assets retain their original locations.
 
 System Tesseract uses an executable selected locally or discovered in PATH or Program Files. Both `heb` and `eng` must be available. Magpie sends PNG over stdin and preserves the logical text order. The executable path is intentionally excluded from settings import.
 
@@ -34,9 +34,9 @@ $env:MAGPIE_REQUIRE_HEBREW_LOCAL = '1'
 
 ## Windows x64 distribution with dynamic ONNX Runtime
 
-Use [Microsoft.ML.OnnxRuntime 1.28.0](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.28.0). The CPU build uses the Windows x64 `runtimes/win-x64/native/onnxruntime.dll`. With the lockfile and `dynamic-ort`, `ort 2.0.0-rc.13` selects API 27. The signed runtime exports APIs 27 and 28. The CPU validation uses the main DLL and the Windows and Visual C++ libraries listed in its PE imports. The package also supplies a provider helper DLL for shared execution providers.
+Use [Microsoft.ML.OnnxRuntime 1.31.0](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.31.0). The CPU build uses the Windows x64 `runtimes/win-x64/native/onnxruntime.dll`. With the lockfile and `dynamic-ort`, `ort 2.0.0-rc.15` selects API 31. The CPU validation uses the main DLL and the Windows and Visual C++ libraries listed in its PE imports. The package also supplies a provider helper DLL for shared execution providers.
 
-Before extracting anything, run `dotnet nuget verify --all --verbosity detailed <package.nupkg>` and verify the Microsoft Corporation author signature and NuGet.org repository countersignature. The tested package SHA-256 is `769d1d3ea8ab6cd69f737c9dd4d4462aa4ad0ccfa106eaf506efc40d7bead5db`. The author certificate SHA-256 is `566a31882be208be4422f7cfd66ed09f5d4524a5994f50ccc8b05ec0528c1353`. The x64 main DLL SHA-256 is `18370c375f07357fa5874344a9d9ac17e6b6fe1eb18b1dd209d79483b4470257`. Preserve the package's MIT license and third-party notices. Stop if signature verification or hash comparison fails.
+Before extracting anything, run `dotnet nuget verify --all --verbosity detailed <package.nupkg>` and verify the Microsoft Corporation author signature and NuGet.org repository countersignature. The NuGet package SHA-512 is `27b6ab4e7fbb9eb59d67e3c5d9297d68d5b5fc16b90c2b75cb0677af99772caab38f7c3ca02ec297fb9a806dd7a758afb98258400312b9ec3479fffbe1fed70b`. The author certificate SHA-256 is `9a1b131bee0605433056a4ea3815478a8e177961a968c6c0027c1093d1feb630`. The x64 main DLL SHA-256 is `0c42dc4e278f0968fdf9ebf1b1e54a74c657a9942e70803e453c91993451cf4c`. Preserve the package's MIT license and third-party notices. Stop if signature verification or hash comparison fails.
 
 The staging script downloads or accepts a cached NuGet package, checks the pinned package hash and Microsoft signature, and extracts the Windows x64 CPU DLL and notices into the ignored resource directory.
 
@@ -61,7 +61,7 @@ Copy-Item -LiteralPath "$stage/ThirdPartyNotices.txt" -Destination "$portable/li
 Compress-Archive -Path "$portable/*" -DestinationPath (Join-Path $targetDir 'magpie-plus_0.6.12_x64-portable.zip')
 ```
 
-Include a portable README with the same prerequisites and profile behavior. Inspect both payloads with `7z l -slt <artifact>`. The Windows CI and manually gated Windows draft workflow both use the same staging script and overlay.
+Include a portable README with the same prerequisites and profile behavior. Inspect both payloads with `7z l -slt <artifact>`. The Windows CI and manual Release workflow both use the same staging script and overlay.
 
 Use Windows 11 x64, the Microsoft Visual C++ v14 x64 Redistributable, and Evergreen Microsoft Edge WebView2. The installer overlay uses the Evergreen bootstrapper when WebView2 is absent, which can require internet access. For Tesseract OCR, install system Tesseract with `heb` and `eng`. Rivok OCR needs the three verified model files in the chosen profile. No model weights are part of the distribution.
 

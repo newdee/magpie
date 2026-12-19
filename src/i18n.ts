@@ -88,7 +88,28 @@ const ZH: Record<string, string> = {
   light: "浅色",
   dark: "深色",
   paper: "纸张",
-  "paper-dark": "纸张深色",
+  "paper dark": "纸张深色",
+  neon: "霓虹",
+  plasma: "等离子",
+  fjord: "峡湾",
+  mist: "晨雾",
+  volt: "荧光",
+  blush: "蜜桃",
+  ink: "墨",
+  navy: "藏青",
+  phosphor: "绿屏",
+  seventies: "七十年代",
+  "liquid glass": "液态玻璃",
+  "light liquid glass": "液态玻璃·浅",
+  aurora: "极光",
+  // theme groups ("paper" above names its group too)
+  basic: "基础",
+  cool: "酷炫",
+  calm: "冷静",
+  trendy: "时髦",
+  classic: "经典",
+  retro: "复古",
+  effects: "特效",
   // misc option labels
   Unlimited: "无上限",
   "hf-mirror.com (China)": "hf-mirror.com（国内镜像）",
@@ -190,6 +211,14 @@ const ZH: Record<string, string> = {
   "Don't show this again": "不再提醒这条",
   "Store app": "商店应用",
   "Date in the search box": "搜索框里显示日期",
+  "Background icon": "背景图标",
+  "Scope position": "范围的位置",
+  "In the tab row, the scopes move under the search box when the window is too narrow for both.":
+    "放在标签页一行时，窗口太窄放不下，范围会移到搜索框下面。",
+  "In the tab row": "标签页一行",
+  "Under the search box": "搜索框下面",
+  "The current tab's icon, faint, behind the search box; in Local Files, the scope's.":
+    "搜索框后面淡淡地显示当前标签页的图标；在本地文件里显示当前范围的图标。",
   Pinned: "置顶",
   "Pinned folders": "置顶文件夹",
   "Up to {n} folders at the top of the empty box, in this order; Enter opens one. They need not be indexed.":
@@ -273,6 +302,9 @@ const ZH: Record<string, string> = {
   "The folder list failed to load — please report this with the error below.":
     "文件夹列表加载失败 — 请附下方错误反馈。",
   "Rebuild this folder's index from scratch": "从零重建该文件夹的索引",
+  "Unreachable": "无法访问",
+  "Could not open this folder at the last scan (offline share or unplugged drive). Its files stay searchable; the next scan updates them once it is back.":
+    "上次扫描时打不开这个文件夹（网络共享离线，或硬盘没有接上）。它的文件仍然可以搜索；恢复连接后，下一次扫描会更新它们。",
   "Remove from index": "从索引中移除",
   "Max file size": "文件大小上限",
   "Video shot search": "视频镜头搜索",
@@ -343,6 +375,8 @@ const ZH: Record<string, string> = {
   // launch tips (extras.ts TIPS)
   "Ctrl+P pins a clip — it sorts first and never gets pruned":
     "Ctrl+P 钉住剪贴条——置顶显示且永不被清理",
+  "Ctrl+Delete deletes the selected clips (⌘⌫ on a Mac); Settings → Clipboard → Clear history empties it all":
+    "Ctrl+Delete 删除选中的剪贴条（Mac 上是 ⌘⌫）；设置 → 剪贴板 → 清空历史 可一次清空全部",
   "The query box is a calculator: 3*(5+2)^2 — Enter copies the answer":
     "输入框就是计算器：3*(5+2)^2——Enter 复制结果",
   "Type : then a keyword to find emoji — :fire or :火":
@@ -513,6 +547,13 @@ const ZH: Record<string, string> = {
   Disconnect: "断开连接",
   "Click again to disconnect": "再点一次断开",
   "Connected. Your stars sync from this account.": "已连接，星标从这个账号同步。",
+  "GitHub no longer accepts this token: it was revoked or has expired. Paste a new one.":
+    "GitHub 不再接受这个 token：它已被撤销或已过期。请粘贴一个新的。",
+  "token rejected": "token 已失效",
+  "GitHub no longer accepts your token, so stars stopped syncing. Replace it":
+    "GitHub 不再接受你的 token，星标已停止同步。点此更换",
+  "GitHub rejected the token (401): it was revoked or has expired":
+    "GitHub 拒绝了这个 token（401）：它已被撤销或已过期",
   "The token and the star index are removed from this computer. Nothing changes on GitHub.":
     "会删掉本机保存的 token 和星标索引，GitHub 上的东西不受影响。",
   "One rule per line: alias = app name. The alias matches like a second name (pinyin included).":
@@ -592,6 +633,7 @@ const ZH: Record<string, string> = {
   forever: "永久",
   "Clear history": "清空历史",
   "Delete every recorded clip permanently.": "永久删除所有已记录的剪贴内容。",
+  "Click again to clear": "再点一次清空",
   // settings: system
   Updates: "更新",
   "Version {v} is available.": "新版本 {v} 可用。",
@@ -613,6 +655,7 @@ const ZH: Record<string, string> = {
   "No matches in your stars": "stars 中无匹配",
   "No matching bookmarks or history": "无匹配的书签或历史",
   "No matching clips": "无匹配的剪贴内容",
+  "No matches in {bin}": "{bin}中无匹配",
   "No matches in indexed folders": "索引文件夹中无匹配",
   // result rows
   Application: "应用程序",
@@ -666,6 +709,28 @@ const ZH: Record<string, string> = {
   "Move to Recycle Bin": "移到回收站",
   "Moved {name} to the Trash": "已将 {name} 移到废纸篓",
   "Moved {name} to the Recycle Bin": "已将 {name} 移到回收站",
+  // the bin scope (recycle.rs)
+  "Recycle Bin": "回收站",
+  Trash: "废纸篓",
+  "Search the Recycle Bin by name or original folder": "按名字或原来的文件夹搜索回收站",
+  "Search the Trash by name or original folder": "按名字或原来的文件夹搜索废纸篓",
+  "{n} more in the Recycle Bin": "回收站里还有 {n} 个匹配",
+  "{n} more in the Trash": "废纸篓里还有 {n} 个匹配",
+  "Search the {bin}": "搜索{bin}",
+  "Original location unknown": "原位置未知",
+  folder: "文件夹",
+  "deleted {d}": "删除于 {d}",
+  "Put back": "放回原处",
+  "Put back to…": "放回到…",
+  "Show in the {bin}": "在{bin}中显示",
+  "Copy original path": "复制原路径",
+  "Delete permanently": "永久删除",
+  "Put {name} back in {dir}": "已把 {name} 放回 {dir}",
+  "Put {name} back in {dir} as {now}: the name was taken": "已把 {name} 放回 {dir}，原名已被占用，改名为 {now}",
+  "{done}. A copy stayed in the {bin}: delete it there.": "{done}。{bin}里还留着一份，可以在那里删除。",
+  "Deleted {name} permanently": "已永久删除 {name}",
+  "Reading the Trash needs Full Disk Access: allow magpie in System Settings → Privacy & Security → Full Disk Access, and reopen magpie if asked":
+    "读取废纸篓需要完全磁盘访问权限：在 系统设置 → 隐私与安全性 → 完全磁盘访问权限 里允许 magpie；系统提示时重新打开 magpie",
   "Text in the copied image · {n} lines": "复制的图片里的文字 · {n} 行",
   "Turn on Image text (OCR) in settings to read text from images": "在设置里打开「图片文字（OCR）」后，才能读取图片里的文字",
   "The OCR model is still getting ready": "OCR 模型还在准备中",
@@ -681,6 +746,7 @@ const ZH: Record<string, string> = {
   // footer hints
   copy: "复制",
   open: "打开",
+  "put back": "放回",
   source: "切换源",
   select: "多选",
   delete: "删除",
@@ -747,7 +813,7 @@ export function currentLang(): Lang {
 }
 
 export function tf(s: string, vars: Record<string, string | number>): string {
-  let out = t(s);
-  for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(String(v));
-  return out;
+  return t(s).replace(/\{([^{}]+)\}/g, (token, key: string) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : token,
+  );
 }

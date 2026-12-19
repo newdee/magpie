@@ -9,7 +9,7 @@ if (!$OutDir) { $OutDir = Join-Path $repo 'target/windows-artifacts' }
 $version = (Get-Content -Raw -LiteralPath (Join-Path $repo 'src-tauri/tauri.conf.json') | ConvertFrom-Json).version
 
 $dll = Join-Path $stage 'onnxruntime.dll'
-if ((Get-FileHash -LiteralPath $dll).Hash -ne '18370C375F07357FA5874344A9D9AC17E6B6FE1EB18B1DD209D79483B4470257') {
+if ((Get-FileHash -LiteralPath $dll).Hash -ne '0C42DC4E278F0968FDF9EBF1B1E54A74C657A9942E70803E453C91993451CF4C') {
     throw 'Unexpected staged ONNX Runtime DLL hash'
 }
 $signature = Get-AuthenticodeSignature -LiteralPath $dll
