@@ -31,8 +31,8 @@ wingetcreate submit --token <gh-token> packaging/winget
 or update in one step from the release URL:
 
 ```sh
-wingetcreate update newdee.magpie --version 0.1.13 \
-  --urls https://github.com/newdee/magpie/releases/download/v0.1.13/magpie_0.1.13_x64-setup.exe \
+wingetcreate update newdee.magpie --version <version> \
+  --urls https://github.com/newdee/magpie/releases/download/v<version>/magpie_<version>_x64-setup.exe \
   --submit --token <gh-token>
 ```
 
@@ -48,7 +48,7 @@ git clone ssh://aur@aur.archlinux.org/magpie-bin.git
 cp packaging/aur/PKGBUILD packaging/aur/.SRCINFO magpie-bin/
 cd magpie-bin
 # regenerate .SRCINFO on a machine with makepkg: makepkg --printsrcinfo > .SRCINFO
-git commit -am "magpie 0.1.13" && git push
+git commit -am "magpie <version>" && git push
 ```
 
 Users then `yay -S magpie-bin` (or any AUR helper).
