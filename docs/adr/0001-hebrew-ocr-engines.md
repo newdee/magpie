@@ -1,6 +1,6 @@
 # Magpie Plus OCR and Windows builds
 
-Magpie Plus targets Windows 11 x64 with Tauri/WebView2, system Tesseract and ONNX Runtime. Windows ARM64 is optional when justified. The fork CI builds a Windows portable artifact. A manually dispatched version tag can build a Windows NSIS draft after release authorization. The fork has no updater plugin, feed or artifact generation. Upstream downloads and build assets retain their original locations.
+Magpie Plus targets Windows 11 x64 with Tauri/WebView2, system Tesseract and ONNX Runtime. Windows ARM64 is optional when justified. The fork CI builds a Windows portable artifact. Running Release manually from main publishes the installer and ZIP, optionally alongside macOS and Linux bundles. The fork has no updater plugin, feed or artifact generation. Upstream downloads and build assets retain their original locations.
 
 System Tesseract uses an executable selected locally or discovered in PATH or Program Files. Both `heb` and `eng` must be available. Magpie sends PNG over stdin and preserves the logical text order. The executable path is intentionally excluded from settings import.
 
@@ -61,7 +61,7 @@ Copy-Item -LiteralPath "$stage/ThirdPartyNotices.txt" -Destination "$portable/li
 Compress-Archive -Path "$portable/*" -DestinationPath (Join-Path $targetDir 'magpie-plus_0.6.12_x64-portable.zip')
 ```
 
-Include a portable README with the same prerequisites and profile behavior. Inspect both payloads with `7z l -slt <artifact>`. The Windows CI and manually gated Windows draft workflow both use the same staging script and overlay.
+Include a portable README with the same prerequisites and profile behavior. Inspect both payloads with `7z l -slt <artifact>`. The Windows CI and manual Release workflow both use the same staging script and overlay.
 
 Use Windows 11 x64, the Microsoft Visual C++ v14 x64 Redistributable, and Evergreen Microsoft Edge WebView2. The installer overlay uses the Evergreen bootstrapper when WebView2 is absent, which can require internet access. For Tesseract OCR, install system Tesseract with `heb` and `eng`. Rivok OCR needs the three verified model files in the chosen profile. No model weights are part of the distribution.
 

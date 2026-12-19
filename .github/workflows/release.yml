@@ -1,21 +1,23 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
-      draft_windows_release:
-        description: Also upload the Windows build to a new draft release (run from the version's v* tag)
+      all_platforms:
+        description: Include macOS Apple Silicon and Linux x64 alongside Windows x64
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
+concurrency:
+  group: magpie-plus-release
+  cancel-in-progress: false
+
 jobs:
-  # Every fork tag push and manual run, on any branch or tag, builds the
-  # installer and portable ZIP as run artifacts; only windows-draft publishes
   windows:
-    if: github.repository == 'Daniel-OS01/magpie-plus'
+    if: github.repository == 'Daniel-OS01/magpie-plus' && github.ref == 'refs/heads/main'
     runs-on: windows-2025
     permissions:
       contents: read
@@ -27,23 +29,23 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
-      - name: Record build source and verify the draft ref
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Verify release version and commit
         id: source
-        env:
-          REF: ${{ github.ref }}
-          DRAFT: ${{ inputs.draft_windows_release }}
         run: |
           $sha = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $sha -cne $env:GITHUB_SHA) {
             throw "Checkout does not match the workflow commit"
           }
           $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
-          if ($env:DRAFT -eq "true" -and $env:REF -cne "refs/tags/v$version") {
-            throw "A draft release runs from tag v$version, not $env:REF"
+          $package = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $cargo = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object { $_.name -eq 'magpie' }
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$' -or $version -cne $package -or $version -cne $cargo.version) {
+            throw "Expected matching Tauri, package.json and Cargo release versions"
           }
           "sha=$sha" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -70,56 +72,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  windows-draft:
-    needs: windows
-    if: github.repository == 'Daniel-OS01/magpie-plus' && github.event_name == 'workflow_dispatch' && inputs.draft_windows_release && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    concurrency:
-      group: windows-draft-${{ github.ref }}
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      # Keep executable code separate from the downloaded assets.
-      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-        with:
-          ref: ${{ needs.windows.outputs.build-sha }}
-          path: source
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          artifact-ids: ${{ needs.windows.outputs.artifact-id }}
-          path: windows
-      - name: Validate assets and create draft
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-          BUILD_SHA: ${{ needs.windows.outputs.build-sha }}
-          VERSION: ${{ needs.windows.outputs.version }}
-        run: |
-          [[ "$BUILD_SHA" == "$GITHUB_SHA" && "$(git -C source rev-parse HEAD)" == "$BUILD_SHA" ]]
-          bash source/scripts/publish-windows-draft.sh "$GITHUB_WORKSPACE/windows" "$VERSION" "$BUILD_SHA" "$TAG"
-
-  build:
-    if: github.repository == 'newdee/magpie'
-    permissions:
-      contents: write
+  other-platforms:
+    if: github.repository == 'Daniel-OS01/magpie-plus' && github.ref == 'refs/heads/main' && inputs.all_platforms
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-latest
-            args: ""
-          - platform: macos-latest # Apple Silicon; ort has no x86_64 cross-link
-            args: ""
-          # the oldest supported LTS: what is built here runs there and later
-          # (ONNX Runtime comes from Microsoft's build, see onnx.rs)
+          - platform: macos-latest
+            bundles: dmg
+            name: macos-arm64
           - platform: ubuntu-22.04
-            args: ""
-
+            bundles: deb,rpm,appimage
+            name: linux-x64
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -129,46 +98,16 @@ jobs:
             librsvg2-dev patchelf libgtk-3-dev libxdo-dev \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      # keyed by the image: C objects built against one glibc's headers do
-      # not link against an older one (24.04's cache broke the 22.04 build)
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-          key: ${{ matrix.platform }}
-
-      - uses: pnpm/action-setup@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 11
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
-
-      - run: pnpm install
-
-      - name: Run core tests
-        run: cargo test -p magpie-core
-
-      # Notarization credentials must be ABSENT (not empty) when unset:
-      # tauri only checks that APPLE_ID/APPLE_PASSWORD exist, so an empty
-      # string makes it call Apple with blank credentials and die on 401.
-      - name: Enable notarization when credentials are configured
-        if: matrix.platform == 'macos-latest'
-        shell: bash
-        run: |
-          if [ -n "${{ secrets.APPLE_ID }}" ] && [ -n "${{ secrets.APPLE_PASSWORD }}" ]; then
-            {
-              echo "APPLE_ID=${{ secrets.APPLE_ID }}"
-              echo "APPLE_PASSWORD=${{ secrets.APPLE_PASSWORD }}"
-              echo "APPLE_TEAM_ID=${{ secrets.APPLE_TEAM_ID }}"
-            } >> "$GITHUB_ENV"
-          else
-            echo "notarization credentials not set; signing only"
-          fi
-
+      - run: pnpm install --frozen-lockfile
       # The bundler caches AppRun with mode 0770 and copies it, mode and all,
       # into the AppImage as AppRun.wrapped; mounted under another owner
       # (firejail, the AppImage catalog's test, shared installs) it then
@@ -186,26 +125,9 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: scripts/fetch-onnxruntime.sh
 
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS code signing (the action skips import while these are
-          # empty). A stable Developer ID identity keeps TCC folder
-          # permissions across updates — ad-hoc builds reset them every time.
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "magpie ${{ github.ref_name }}"
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+      - name: Build native bundles
+        run: pnpm tauri build --bundles ${{ matrix.bundles }} -- --locked
 
-      # The draft is already uploaded by now; failing here fails the run, and
-      # a failed run is not published. Catches the seed above going stale.
       - name: Check every program in the AppImage runs for any user
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -247,12 +169,62 @@ jobs:
             exit 1
           fi
 
-  test:
-    # PR / push safety net without producing a release
-    if: github.repository == 'newdee/magpie' && github.event_name == 'workflow_dispatch'
+      - name: Collect native assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir packages
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cp target/release/bundle/dmg/*.dmg packages/magpie-plus-macos-arm64.dmg
+          else
+            cp target/release/bundle/deb/*.deb packages/magpie-plus-linux-x64.deb
+            cp target/release/bundle/rpm/*.rpm packages/magpie-plus-linux-x64.rpm
+            cp target/release/bundle/appimage/*.AppImage packages/magpie-plus-linux-x64.AppImage
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.name }}
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [windows, other-platforms]
+    if: >-
+      !cancelled() && needs.windows.result == 'success' &&
+      ((!inputs.all_platforms && needs.other-platforms.result == 'skipped') ||
+       (inputs.all_platforms && needs.other-platforms.result == 'success'))
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-      - run: cargo test -p magpie-core
+      # Keep executable code separate from the downloaded assets.
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ needs.windows.outputs.build-sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.windows.outputs.artifact-id }}
+          path: windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.all_platforms
+        with:
+          name: macos-arm64
+          path: macos
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.all_platforms
+        with:
+          name: linux-x64
+          path: linux
+      - name: Verify assets and publish magpie-plus
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_SHA: ${{ needs.windows.outputs.build-sha }}
+          VERSION: ${{ needs.windows.outputs.version }}
+          ALL_PLATFORMS: ${{ inputs.all_platforms }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_SHA" == "$GITHUB_SHA" && "$(git -C source rev-parse HEAD)" == "$BUILD_SHA" ]]
+          bash source/scripts/publish-release.sh "$GITHUB_WORKSPACE/windows" "$VERSION" "$BUILD_SHA" "v$VERSION"

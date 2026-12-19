@@ -15,7 +15,7 @@ You can search by filename or a phrase from a document. With semantic search ena
 
 ## Magpie Plus on Windows
 
-The fork targets Windows 11 x64 with WebView2. See the [build and startup guide](docs/adr/0001-hebrew-ocr-engines.md) for local builds, system Tesseract and ONNX Runtime. The fork workflow prepares a Windows NSIS draft only on explicit dispatch from a version tag. Automatic updates are disabled pending a signed fork feed.
+The fork targets Windows 11 x64 with WebView2. See the [build and startup guide](docs/adr/0001-hebrew-ocr-engines.md) for local builds, system Tesseract and ONNX Runtime. Use [Release → Run workflow](https://github.com/Daniel-OS01/magpie-plus/actions/workflows/release.yml) on main to publish a release. Automatic updates are disabled pending a signed fork feed.
 
 ## Upstream Magpie downloads
 
@@ -255,7 +255,7 @@ cargo test --locked --workspace
 pnpm tauri build --no-bundle
 ```
 
-Fork CI builds a portable Windows artifact. The authorized release workflow prepares an NSIS draft. Upstream macOS and Linux source remains available.
+Fork CI builds a portable Windows artifact. The manual Release workflow publishes the Windows x64 installer, portable ZIP and checksums by default. Select the additional platforms checkbox to include macOS Apple Silicon and Linux x64 in the same release. The workflow derives the tag and title from the app version (for example, `v0.6.19` and `magpie-plus v0.6.19`). It refuses duplicate releases or a tag pointing to another commit.
 
 ## Architecture
 
