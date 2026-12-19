@@ -2,6 +2,16 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 publisher="$repo/scripts/publish-release.sh"
+# The publisher reads windows/ directly. ID downloads nest files by default.
+awk '
+  /artifact-ids:/ { by_id = 1; flat = 0 }
+  by_id && /merge-multiple: true/ { flat = 1 }
+  by_id && /path: windows[[:space:]]*$/ { found = flat; by_id = 0 }
+  END { exit !found }
+' "$repo/.github/workflows/release.yml" || {
+  echo "Windows release assets must extract directly into windows/" >&2
+  exit 1
+}
 sandbox=$(mktemp -d)
 trap 'rm -rf -- "$sandbox"' EXIT
 export GH_CALLS="$sandbox/calls"
