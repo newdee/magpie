@@ -1,4 +1,4 @@
-//! Local embedding via fastembed (multilingual-e5-small, 384-dim).
+//! Local embedding via fastembed (multilingual E5, see [`crate::models`]).
 //!
 //! E5 models require "query: " / "passage: " prefixes; vectors are L2-normalized
 //! at creation so similarity is a plain dot product.
@@ -13,6 +13,9 @@ use std::path::Path;
 use crate::db::EmbedCandidate;
 use crate::download;
 
+/// Vector namespace of everything this embedder writes. A different model,
+/// export, pooling or dimension needs a new id.
+pub const TEXT_EMBED_MODEL_ID: &str = "multilingual-e5-small-onnx-mean-384";
 const E5_REPO: &str = "intfloat/multilingual-e5-small";
 /// (remote path in the repo, local file name in the manual cache)
 const E5_FILES: [(&str, &str); 5] = [
@@ -33,9 +36,47 @@ const PASSAGE_BATCH: usize = 4;
 
 pub struct Embedder {
     model: TextEmbedding,
+    namespace: &'static str,
 }
 
 impl Embedder {
+    /// Namespace of every vector this instance produces.
+    pub fn namespace(&self) -> &'static str {
+        self.namespace
+    }
+
+    /// Repositories, bookmarks, history and clips are only embedded in the
+    /// E5 Small space.
+    pub fn is_legacy_space(&self) -> bool {
+        self.namespace == TEXT_EMBED_MODEL_ID
+    }
+
+    /// Loads a catalog model. E5 Small keeps the hf-hub path and its
+    /// existing caches; the others come from their pinned snapshot,
+    /// fetched only when `download` allows it.
+    pub fn load(
+        cache_dir: &Path,
+        spec: &'static crate::models::TextModel,
+        threads: usize,
+        download: bool,
+        progress: &mut dyn FnMut(String),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        crate::onnx::environment()?;
+        if spec.is_legacy_space() && download {
+            return Self::new_with_fallback(cache_dir, threads, progress);
+        }
+        let snapshot = spec.snapshot(cache_dir);
+        let files = spec.files();
+        if !crate::models::snapshot_ready(&snapshot, &files) {
+            if !download {
+                anyhow::bail!("{} is not downloaded", spec.label);
+            }
+            crate::models::fetch_snapshot(spec.repo, spec.revision, &snapshot, &files, progress, cancelled)?;
+        }
+        progress("loading".to_string());
+        Self::new_cached(cache_dir, spec, threads)
+    }
     /// Loads (and on first run downloads) the model via hf-hub, using every
     /// core. Tooling entry point; the app passes its thread cap through
     /// [`Self::new_with_fallback`]. Blocking; call off the UI thread.
@@ -54,7 +95,7 @@ impl Embedder {
                 .with_execution_providers(vec![crate::threads::cpu_provider()])
                 .with_auto_device(crate::threads::DEVICE_POLICY),
         )?;
-        Ok(Self { model })
+        Ok(Self { model, namespace: TEXT_EMBED_MODEL_ID })
     }
 
     /// hf-hub first; when its download protocol fails (the ETag/metadata
@@ -83,7 +124,7 @@ impl Embedder {
         threads: usize,
         progress: &mut dyn FnMut(String),
     ) -> Result<Self> {
-        let env = crate::onnx::environment()?;
+        crate::onnx::environment()?;
         let manual = cache_dir.join("manual-e5");
         let endpoint = download::hf_endpoint();
         for (remote, local) in E5_FILES {
@@ -103,9 +144,36 @@ impl Embedder {
             })?;
         }
         progress("loading".to_string());
+        Self::from_files(|name| std::fs::read(manual.join(name)), threads, TEXT_EMBED_MODEL_ID)
+    }
+
+    /// Loads a pinned snapshot that is already on disk; never fetches.
+    pub fn new_cached(
+        cache_dir: &Path,
+        spec: &'static crate::models::TextModel,
+        threads: usize,
+    ) -> Result<Self> {
+        crate::onnx::environment()?;
+        let snapshot = spec.snapshot(cache_dir);
+        Self::from_files(|name| {
+            let remote = if name == "model.onnx" {
+                spec.weights.path.to_string()
+            } else {
+                format!("{}{name}", spec.tokenizer_dir)
+            };
+            std::fs::read(snapshot.join(remote))
+        }, threads, spec.namespace)
+    }
+
+    fn from_files(
+        read: impl Fn(&str) -> std::io::Result<Vec<u8>>,
+        threads: usize,
+        namespace: &'static str,
+    ) -> Result<Self> {
         let read = |name: &str| {
-            std::fs::read(manual.join(name)).with_context(|| format!("read {name}"))
+            read(name).with_context(|| format!("read E5 asset {name}"))
         };
+        let env = crate::onnx::environment()?;
         let user_model = UserDefinedEmbeddingModel::new(
             read("model.onnx")?,
             TokenizerFiles {
@@ -126,7 +194,7 @@ impl Embedder {
                 .with_execution_providers(vec![crate::threads::cpu_provider()])
                 .with_auto_device(crate::threads::DEVICE_POLICY),
         )?;
-        Ok(Self { model })
+        Ok(Self { model, namespace })
     }
 
     pub fn embed_passages(&mut self, docs: &[String]) -> Result<Vec<Vec<f32>>> {

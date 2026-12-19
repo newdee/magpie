@@ -7,6 +7,25 @@ export type LangPref = "auto" | "en" | "zh";
 export type Lang = "en" | "zh";
 
 const ZH: Record<string, string> = {
+  "Text embedding": "文本嵌入",
+  "Image embedding": "图像嵌入",
+  "Text embedding paused": "文本嵌入已暂停",
+  "Text embedding model failed to load": "文本嵌入模型加载失败",
+  "Resume text embedding": "继续文本嵌入",
+  "Pause text embedding": "暂停文本嵌入",
+  "Resume image embedding": "继续图像嵌入",
+  "Pause image embedding": "暂停图像嵌入",
+  "Searches text and recognized OCR by meaning.": "按语义搜索文本和 OCR 识别内容。",
+  "Searches images, video shots and image clips by visual similarity.":
+    "按视觉相似度搜索图片、视频镜头和剪贴板图片。",
+  "384-dimension vectors. Fastest queries, more memory than Base. Also embeds repositories, bookmarks, history and clipboard text.":
+    "384 维向量。查询最快，内存比 Base 多。也为仓库、书签、历史和剪贴板文本生成向量。",
+  "768-dimension INT8. The default: least memory, accuracy close to Small. Searches files only; repositories, bookmarks, history and clipboard text use keyword search.":
+    "768 维 INT8。默认模型：内存最少，准确度接近 Small。仅搜索文件；仓库、书签、历史和剪贴板文本使用关键词搜索。",
+  "1024-dimension INT8. Best cross-language accuracy, about 1 GB in memory and slower. Searches files only.":
+    "1024 维 INT8。跨语言准确度最好，约占 1 GB 内存，速度较慢。仅搜索文件。",
+  "Downloaded.": "已下载。",
+  "Downloads {mb} MB when it loads.": "加载时下载 {mb} MB。",
   // quick features: notes, recent opens, selection search, text verbs
   "Enter appends this line to your notes file": "Enter 把这一行追加到你的笔记文件",
   note: "笔记",
@@ -130,10 +149,9 @@ const ZH: Record<string, string> = {
   "error: {e}": "错误：{e}",
   "model download failed, keyword search only (set a mirror in settings)":
     "模型下载失败，仅关键词搜索可用（可在设置中切换镜像）",
-  "preparing semantic model (first run downloads ~500 MB)":
-    "正在准备语义模型（首次运行下载约 500 MB）",
-  "preparing image model (first run downloads ~200 MB)":
-    "正在准备图像模型（首次运行下载约 200 MB）",
+  "preparing {model}": "正在准备 {model}",
+  "preparing; downloads {mb} MB first": "正在准备，需先下载 {mb} MB",
+  "loading into memory": "正在载入内存",
   "{n} repos indexed": "已索引 {n} 个仓库",
   "{a} bookmarks · {b} history": "{a} 书签 · {b} 历史",
   "{n} clips recorded": "已记录 {n} 条剪贴",
@@ -609,11 +627,11 @@ const ZH: Record<string, string> = {
   "switches between them. The box is also a calculator, a unit converter and more; the tips below it show how.":
     "在它们之间切换。搜索框还能当计算器、单位换算用，底下的小提示会告诉你怎么用。",
   "Search by meaning?": "要不要按意思搜索？",
-  "With semantic search, “unpaid bill from the plumber” finds the plumbing invoice even when no word matches. It runs a model on this computer: about 500 MB to download once, and some memory while magpie runs.":
-    "开了语义搜索，搜「没付的水管工账单」，就算一个字都对不上，也能找到那张水管维修发票。它在这台电脑上跑一个模型：第一次要下载约 500 MB，运行时会占一些内存。",
+  "With semantic search, “unpaid bill from the plumber” finds the plumbing invoice even when no word matches. It runs a model on this computer: about 280 MB to download once, and some memory while magpie runs.":
+    "开了语义搜索，搜「没付的水管工账单」，就算一个字都对不上，也能找到那张水管维修发票。它在这台电脑上跑一个模型：第一次要下载约 280 MB，运行时会占一些内存。",
   "Without it, search matches words, and apps, tools and everything else work the same. You can change this any time in Settings → General.":
     "不开的话，搜索按字词匹配，启动应用、各种小工具都照常能用。之后随时可以在 设置 → 通用 里改。",
-  "Turn it on (downloads ~500 MB)": "开启（下载约 500 MB）",
+  "Turn it on (downloads ~280 MB)": "开启（下载约 280 MB）",
   "Not now": "先不开",
   Back: "上一步",
   Next: "下一步",

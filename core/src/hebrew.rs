@@ -112,6 +112,53 @@ pub(crate) fn file_queries(input: &str) -> (String, Option<String>) {
     (expanded.join(" AND "), Some(exact.join(" AND ")))
 }
 
+/// The FTS content column cannot highlight hits satisfied by synthetic
+/// Hebrew terms. Match those terms back to verbatim words in the content.
+pub(crate) fn expanded_snippet(text: &str, query: &str) -> Option<String> {
+    let words: Vec<_> = tokens(query).filter_map(normalize_token).collect();
+    if words.is_empty() {
+        return None;
+    }
+    let ascii: Vec<_> = tokens(query)
+        .filter(|word| word.bytes().all(|c| c.is_ascii_alphanumeric()))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let matches_hebrew = |word: &str| normalize_token(word).is_some_and(|norm| {
+        words.iter().any(|query| {
+            norm == *query
+                || strip_prefixes(&norm).any(|base| base == query)
+                || strip_prefixes(query).any(|base| base == norm)
+        })
+    });
+    let offset = |word: &str| word.as_ptr() as usize - text.as_ptr() as usize;
+    let anchor = tokens(text).find(|word| matches_hebrew(word))?;
+    let at = offset(anchor);
+    let start = text[..at].char_indices().rev().nth(24).map_or(0, |(i, _)| i);
+    let end = text[at + anchor.len()..].char_indices().nth(80)
+        .map_or(text.len(), |(i, _)| at + anchor.len() + i);
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    let mut cursor = start;
+    for word in tokens(&text[start..end]).filter(|word| {
+        matches_hebrew(word)
+            || (word.is_ascii() && ascii.iter().any(|query| word.to_ascii_lowercase().starts_with(query)))
+    }) {
+        let from = offset(word);
+        out.push_str(&text[cursor..from]);
+        out.push('\u{1}');
+        out.push_str(word);
+        out.push('\u{2}');
+        cursor = from + word.len();
+    }
+    out.push_str(&text[cursor..end]);
+    if end < text.len() {
+        out.push('…');
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

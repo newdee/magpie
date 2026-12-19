@@ -133,6 +133,10 @@ impl mcp::Backend for TauriBackend {
 /// stored token (minted on first use). Reports through `mcp_status`.
 pub(crate) fn start_mcp(app: AppHandle) {
     let state = app.state::<AppState>();
+    if is_hebrew_local(&app) {
+        *state.mcp_status.lock().unwrap() = "disabled for Hebrew Local".into();
+        return;
+    }
     let db_path = state.db_path.clone();
     let slot = state.mcp.clone();
     let status = state.mcp_status.clone();

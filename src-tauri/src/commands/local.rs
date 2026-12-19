@@ -185,11 +185,8 @@ pub(crate) async fn search_by_image(
     limit: Option<usize>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let limit = limit.unwrap_or(30).min(100);
-    if semantic_choice(&state) != magpie_core::semantic::Choice::On {
-        return Err("searching by image needs semantic search; turn it on in settings".into());
-    }
-    if state.models_paused.load(Ordering::SeqCst) {
-        return Err("semantic search is paused; resume it in the tray menu or settings".into());
+    if let Some(status) = image_blocked(&app, &state) {
+        return Err(format!("image embedding is {status}; check Models & integrations"));
     }
     if *state.siglip_status.lock().unwrap() == IMAGE_MODEL_IDLE {
         // idle means no image, video or image clip is indexed, so there is

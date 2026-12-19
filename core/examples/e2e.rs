@@ -12,6 +12,8 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&tmp)?;
     let db_path = tmp.join("e2e.db");
     let conn = magpie_core::db::open(&db_path)?;
+    // the hf-hub loader below is E5 Small's
+    magpie_core::db::meta_set(&conn, magpie_core::models::TEXT_MODEL_META, magpie_core::models::LEGACY_TEXT_KEY)?;
 
     // 1. index this crate's src/ via the real folder pipeline
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");

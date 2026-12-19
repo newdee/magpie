@@ -170,6 +170,10 @@ pub fn embed_pending(
     progress: impl Fn(Progress),
 ) -> Result<usize> {
     ensure_embed_model(conn)?;
+    // only the E5 Small space holds these vectors
+    if !embedder.is_legacy_space() {
+        return Ok(0);
+    }
     let hashes = db::repo_chunk_hashes(conn)?;
     let pending: Vec<(i64, String, Vec<String>)> = db::embed_candidates(conn)?
         .iter()

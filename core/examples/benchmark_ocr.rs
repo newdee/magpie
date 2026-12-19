@@ -10,10 +10,11 @@ use std::{path::Path, time::Instant};
 type ExtractText = Box<dyn FnMut(&image::DynamicImage) -> Result<String>>;
 
 fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
     let engine = args.next().ok_or_else(|| anyhow!("missing OCR engine ID"))?;
     let cache = args.next().ok_or_else(|| anyhow!("missing model cache path"))?;
     let engine = engine.to_str().ok_or_else(|| anyhow!("invalid engine ID"))?;
+    ensure!(args.peek().is_some(), "provide at least one OCR input");
     let mut extract: ExtractText = if engine == "tesseract" {
         let ocr = Tesseract::new("")?;
         Box::new(move |image| ocr.extract_text(image))

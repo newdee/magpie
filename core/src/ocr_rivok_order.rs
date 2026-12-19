@@ -31,7 +31,7 @@ pub(super) fn reading_order(mut words: Vec<Word>) -> String {
     let mut start = 0;
     while start < lines.len() {
         let block = &lines[start..];
-        if let Some((count, cut)) = column_block(block, gap) {
+        if let Some((count, cut)) = column_block(block, gap).or_else(|| staggered_block(block, gap)) {
             let (left, right): (Vec<_>, Vec<_>) = block[..count]
                 .iter()
                 .map(|line| line.split_at(line.partition_point(|(b, _)| b.x0 < cut)))
@@ -39,7 +39,8 @@ pub(super) fn reading_order(mut words: Vec<Word>) -> String {
             let rtl = is_rtl(block[..count].iter().flatten().map(|(_, text)| text.as_str()));
             let columns = if rtl { [right, left] } else { [left, right] };
             for column in columns {
-                output.extend(column.into_iter().map(|line| logical_line(line, height)));
+                output.extend(column.into_iter().filter(|line| !line.is_empty())
+                    .map(|line| logical_line(line, height)));
             }
             start += count;
         } else {
@@ -92,6 +93,34 @@ fn column_block(lines: &[Vec<Word>], gap: u32) -> Option<(usize, u32)> {
         }
     }
     best.map(|(count, _, cut)| (count, cut))
+}
+
+/// Columns with offset baselines never share a line, so no single line has
+/// a gutter. Look for a band no word crosses over consecutive lines, with at
+/// least two lines of text on each side. A line crossing the band ends it.
+fn staggered_block(lines: &[Vec<Word>], gap: u32) -> Option<(usize, u32)> {
+    let mut best = None;
+    for count in 2..=lines.len() {
+        let mut spans: Vec<_> = lines[..count].iter().flatten().map(|(b, _)| (b.x0, b.x1)).collect();
+        spans.sort_unstable();
+        let mut right = spans[0].1;
+        let mut band = None;
+        for &(x0, x1) in &spans[1..] {
+            if x0.saturating_sub(right) > gap && band.is_none_or(|(lo, hi)| x0 - right > hi - lo) {
+                band = Some((right, x0));
+            }
+            right = right.max(x1);
+        }
+        let Some((lo, hi)) = band else { break };
+        let cut = lo + (hi - lo) / 2;
+        let sides = |left: bool| lines[..count].iter()
+            .filter(|line| line.iter().any(|(b, _)| (b.x1 <= cut) == left))
+            .count();
+        if sides(true) >= 2 && sides(false) >= 2 {
+            best = Some((count, cut));
+        }
+    }
+    best
 }
 
 fn hebrew(c: char) -> bool {
@@ -200,6 +229,58 @@ mod tests {
             word(64, 60, 47, "שני"),
         ];
         assert_eq!(reading_order(words), "כותרת מסמך\nראשון ימין\nשני ימין\nראשון שמאל\nשני שמאל");
+    }
+
+    #[test]
+    fn staggered_rtl_columns_read_one_column_at_a_time() {
+        let words = vec![
+            word(255, 30, 42, "ימין"),
+            word(300, 30, 58, "ראשון"),
+            word(0, 42, 52, "שמאל"),
+            word(54, 43, 60, "ראשון"),
+            word(255, 62, 42, "ימין"),
+            word(300, 62, 40, "שני"),
+            word(0, 74, 52, "שמאל"),
+            word(54, 74, 40, "שני"),
+            word(255, 94, 42, "ימין"),
+            word(300, 95, 50, "שלישי"),
+            word(0, 106, 52, "שמאל"),
+            word(54, 106, 50, "שלישי"),
+        ];
+        assert_eq!(
+            reading_order(words),
+            "ראשון ימין\nשני ימין\nשלישי ימין\nראשון שמאל\nשני שמאל\nשלישי שמאל",
+        );
+    }
+
+    #[test]
+    fn ragged_single_column_and_one_offset_line_stay_in_order() {
+        let words = vec![
+            word(0, 0, 300, "first line of the paragraph"),
+            word(0, 30, 120, "short line"),
+            word(0, 60, 260, "third line continues"),
+            word(220, 90, 80, "signed"),
+        ];
+        assert_eq!(
+            reading_order(words),
+            "first line of the paragraph\nshort line\nthird line continues\nsigned",
+        );
+    }
+
+    /// Aligned label/value rows share the geometry of aligned prose columns,
+    /// so a form reads all labels, then all values. Pairing rows instead
+    /// would interleave real two-column text.
+    #[test]
+    fn aligned_label_value_rows_follow_the_column_rule() {
+        let words = vec![
+            word(560, 30, 60, "שם:"),
+            word(200, 30, 60, "דנה"),
+            word(560, 86, 60, "עיר:"),
+            word(200, 86, 60, "חיפה"),
+            word(560, 142, 60, "צבע:"),
+            word(200, 142, 60, "כחול"),
+        ];
+        assert_eq!(reading_order(words), "שם:\nעיר:\nצבע:\nדנה\nחיפה\nכחול");
     }
 
     #[test]

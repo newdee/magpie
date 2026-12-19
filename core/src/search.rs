@@ -54,16 +54,26 @@ pub struct VectorStore {
 }
 
 impl VectorStore {
+    /// Loads the spaces of the selected models. Sources that exist only in
+    /// the E5 Small and SigLIP Base spaces stay empty while another model
+    /// is selected.
     pub fn load(conn: &Connection) -> Result<Self> {
+        let text = crate::models::selected_text(conn)?;
+        let image = crate::models::selected_image(conn)?;
+        let legacy_text = text.is_legacy_space();
+        let default_image = image.is_default();
+        let when = |on: bool, load: &dyn Fn() -> Result<Vec<(i64, Vec<f32>)>>| {
+            if on { load() } else { Ok(Vec::new()) }
+        };
         Ok(Self {
-            repos: db::all_repo_chunk_embeddings(conn)?,
-            file_chunks: crate::files::all_file_chunk_embeddings(conn)?,
-            images: crate::files::all_image_embeddings(conn)?,
-            bookmarks: crate::bookmarks::all_bookmark_embeddings(conn)?,
-            history: crate::history::all_history_embeddings(conn)?,
-            clips: crate::clips::all_clip_embeddings(conn)?,
-            video_shots: crate::videos::all_shot_embeddings(conn)?,
-            clip_images: crate::clips::all_clip_image_embeddings(conn)?,
+            repos: when(legacy_text, &|| db::all_repo_chunk_embeddings(conn))?,
+            file_chunks: crate::files::all_file_chunk_embeddings(conn, text.namespace)?,
+            images: crate::files::all_image_embeddings(conn, image.namespace)?,
+            bookmarks: when(legacy_text, &|| crate::bookmarks::all_bookmark_embeddings(conn))?,
+            history: when(legacy_text, &|| crate::history::all_history_embeddings(conn))?,
+            clips: when(legacy_text, &|| crate::clips::all_clip_embeddings(conn))?,
+            video_shots: crate::videos::all_shot_embeddings(conn, image.namespace)?,
+            clip_images: when(default_image, &|| crate::clips::all_clip_image_embeddings(conn))?,
         })
     }
 
@@ -133,6 +143,27 @@ pub fn rank_hybrid(fts: Vec<i64>, vecs: Vec<Vec<(i64, f32)>>) -> Vec<(i64, f32)>
     }
     fused.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     fused
+}
+
+/// One list of vector evidence from lists in different embedding spaces:
+/// they interleave by rank (earlier lists first within a rank), a file keeps
+/// only its best position, and each similarity is relative to its own
+/// list's best, since cosines from different models are not comparable.
+fn merge_vector_lists(lists: Vec<Vec<(i64, f32)>>) -> Vec<(i64, f32)> {
+    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+    let tops: Vec<f32> = lists.iter().map(|l| l.first().map_or(1.0, |(_, s)| s.max(f32::EPSILON))).collect();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for rank in 0..longest {
+        for (list, top) in lists.iter().zip(&tops) {
+            if let Some(&(id, sim)) = list.get(rank) {
+                if seen.insert(id) {
+                    out.push((id, sim / top));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Ordering applied to matched repos.
@@ -222,9 +253,10 @@ pub enum LocalScope {
 }
 
 /// Hybrid search over local files: filename/content FTS + e5 text vectors +
-/// SigLIP image vectors, all fused by rank. The two vector spaces cover
-/// disjoint id sets (text files vs images), so their similarities never mix.
-/// `scope` restricts which kinds of files come back.
+/// SigLIP image vectors, all fused by rank. Images with OCR text appear in
+/// both vector spaces, so the two lists merge into one (see
+/// [`merge_vector_lists`]) instead of adding up. `scope` restricts which
+/// kinds of files come back.
 pub fn search_files(
     conn: &Connection,
     store: &VectorStore,
@@ -257,6 +289,19 @@ pub fn search_files_ranked(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     if text.trim().is_empty() {
+        // Restrict before LIMIT so newer documents cannot hide older images.
+        if scope == LocalScope::Images {
+            let mut filters = filters;
+            if filters.exts.is_empty() {
+                filters.exts.extend(files::IMAGE_EXTS.iter().map(|ext| ext.to_string()));
+            } else {
+                filters.exts.retain(|ext| files::is_image_ext(Some(ext)));
+                if filters.exts.is_empty() {
+                    return Ok((Vec::new(), HashSet::new()));
+                }
+            }
+            return Ok((files::files_matching(conn, &filters, now, limit)?, HashSet::new()));
+        }
         let hits = if filters.is_empty() {
             files::recent_files(conn, limit)?
         } else {
@@ -279,21 +324,19 @@ pub fn search_files_ranked(
     let fts: Vec<i64> = fts_hits.iter().map(|h| h.id).collect();
     let snippets: std::collections::HashMap<i64, String> = fts_hits
         .into_iter()
-        .filter_map(|h| h.snippet.contains('\u{1}').then_some((h.id, h.snippet)))
+        .map(|h| (h.id, h.snippet))
         .collect();
-    let mut vecs = Vec::new();
-    if let Some(qvec) = qvec {
-        // a file ranks by its best chunk. This used to be skipped for the
-        // Images scope (images had no text), but OCR text now lives in the
-        // same chunk space — images without text simply aren't in it, so
-        // there is nothing to exclude anymore.
-        vecs.push(top_similar_grouped(&store.file_chunks, qvec, per_list));
-    }
-    if scope != LocalScope::Text {
-        if let Some(image_qvec) = image_qvec {
-            vecs.push(top_similar(&store.images, image_qvec, per_list));
-        }
-    }
+    // a file ranks by its best chunk; images with OCR text sit in this
+    // space as well as in the image space
+    let text_vecs = qvec.map(|q| top_similar_grouped(&store.file_chunks, q, per_list));
+    let image_vecs = image_qvec
+        .filter(|_| scope != LocalScope::Text)
+        .map(|q| top_similar(&store.images, q, per_list));
+    let vecs = match (text_vecs, image_vecs) {
+        (Some(text), Some(images)) if scope == LocalScope::Images => vec![merge_vector_lists(vec![images, text])],
+        (Some(text), Some(images)) => vec![merge_vector_lists(vec![text, images])],
+        (text, images) => text.into_iter().chain(images).collect(),
+    };
     let mut fused = rank_hybrid(fts, vecs);
     // If the keyword shortlist filled with exact matches, an additional
     // vector candidate may be exact too. Classify only those candidates.
@@ -330,8 +373,24 @@ pub fn search_files_ranked(
         LocalScope::Folders => hits.clear(),
     }
     hits.truncate(limit);
+    let hebrew_query = query.chars().any(|c| ('א'..='ת').contains(&c));
     for h in &mut hits {
-        h.snippet = snippets.get(&h.id).cloned();
+        if let Some(snippet) = snippets.get(&h.id) {
+            if hebrew_query && !snippet.is_empty() {
+                // Only inspect returned keyword matches. A vector-only hit
+                // does not claim a highlighted keyword match.
+                let content: Option<String> = conn.query_row(
+                    "SELECT content FROM files WHERE id = ?1",
+                    [h.id],
+                    |r| r.get(0),
+                )?;
+                h.snippet = content.as_deref()
+                    .and_then(|text| crate::hebrew::expanded_snippet(text, query));
+            }
+            if h.snippet.is_none() && snippet.contains('\u{1}') {
+                h.snippet = Some(snippet.clone());
+            }
+        }
     }
     Ok((hits, hebrew_exact))
 }
@@ -682,6 +741,78 @@ mod tests {
     }
 
     #[test]
+    fn image_filters_apply_before_limit() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO folders(path) VALUES ('/fixture');
+             INSERT INTO files(folder_id, path, name, ext, size, mtime) VALUES
+               (1, '/fixture/a.png', 'a.png', 'png', 1, 1),
+               (1, '/fixture/b.txt', 'b.txt', 'txt', 1, 2);",
+        ).unwrap();
+        let store = VectorStore::empty();
+        let images = |q| search_files(&conn, &store, q, None, None, LocalScope::Images, 1).unwrap();
+        for query in ["", "in:fixture", "ext:txt ext:png"] {
+            assert_eq!(images(query)[0].name, "a.png");
+        }
+        assert!(images("ext:txt").is_empty());
+    }
+
+    #[test]
+    fn image_ocr_keyword_hits_have_real_highlights_without_models() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO folders(path) VALUES ('/synthetic');
+             INSERT INTO files(folder_id, path, name, ext, size, mtime, content)
+             VALUES (1, '/synthetic/card.png', 'card.png', 'png', 1, 1, 'הבית החדש REF42');",
+        )
+        .unwrap();
+        let store = VectorStore::empty();
+        for query in ["הבית החדש REF42", "בית חדש REF42"] {
+            let hits = search_files(&conn, &store, query, None, None, LocalScope::Images, 3).unwrap();
+            assert_eq!(hits.len(), 1, "{query}");
+            let snippet = hits[0].snippet.as_ref().unwrap();
+            assert!(snippet.contains("\u{1}הבית\u{2}"), "{snippet:?}");
+            assert!(snippet.contains("\u{1}REF42\u{2}"), "{snippet:?}");
+        }
+        let no_match = "כוכב REF99";
+        assert!(search_files(&conn, &store, no_match, None, None, LocalScope::Images, 3).unwrap().is_empty());
+        let store = VectorStore {
+            file_chunks: vec![(1, vec![1.0])],
+            ..store
+        };
+        let vector_hits = search_files(&conn, &store, no_match, Some(&[1.0]), None, LocalScope::Images, 3).unwrap();
+        assert_eq!(vector_hits.len(), 1);
+        assert!(vector_hits[0].snippet.is_none());
+    }
+
+    #[test]
+    fn ocr_text_vectors_do_not_outrank_the_visual_match_for_images() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO folders(path) VALUES ('/synthetic');
+             INSERT INTO files(folder_id, path, name, ext, size, mtime, content) VALUES
+               (1, '/synthetic/screen.png', 'screen.png', 'png', 1, 1, 'הבית הסגול'),
+               (1, '/synthetic/red.png', 'red.png', 'png', 1, 1, NULL),
+               (1, '/synthetic/note.txt', 'note.txt', 'txt', 1, 1, 'רשימת קניות');",
+        )
+        .unwrap();
+        // raw cosines as the two models produce them: E5 high for anything,
+        // SigLIP low even for the right image
+        let store = VectorStore {
+            file_chunks: vec![(1, vec![0.82, 0.57]), (3, vec![0.80, 0.60])],
+            images: vec![(2, vec![0.12, 0.0]), (1, vec![0.02, 0.0])],
+            ..VectorStore::empty()
+        };
+        let ids = |scope| {
+            search_files(&conn, &store, "עיגול אדום", Some(&[1.0, 0.0]), Some(&[1.0, 0.0]), scope, 3)
+                .unwrap().iter().map(|h| h.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(LocalScope::Images), [2, 1]);
+        assert_eq!(ids(LocalScope::Text), [3]);
+        assert_eq!(ids(LocalScope::All)[0], 1, "text evidence leads the mixed scope");
+    }
+
+    #[test]
     fn exact_hebrew_match_survives_semantic_ranking_and_limit() {
         let conn = crate::db::open_in_memory().unwrap();
         conn.execute_batch(
@@ -777,8 +908,11 @@ mod tests {
         // one embedded shot for sunset-drone.mp4: vector [1, 0]
         conn.execute(
             "INSERT INTO video_shots (file_id, start_ms, end_ms, ts_ms, thumb, embedding, model)
-             VALUES (1, 3000, 6000, 4500, 'x', ?1, 'm')",
-            rusqlite::params![[0u8, 0, 128, 63, 0, 0, 0, 0].as_slice()],
+             VALUES (1, 3000, 6000, 4500, 'x', ?1, ?2)",
+            rusqlite::params![
+                [0u8, 0, 128, 63, 0, 0, 0, 0].as_slice(),
+                crate::siglip::IMAGE_EMBED_MODEL_ID
+            ],
         )
         .unwrap();
         let store = VectorStore::load(&conn).unwrap();
@@ -861,6 +995,8 @@ mod tests {
         crate::db::put_repo_chunks(&conn, 1, "h", &[vec![1.0, 0.0]]).unwrap();
         crate::db::put_repo_chunks(&conn, 2, "h", &[vec![0.0, 1.0]]).unwrap();
         crate::db::put_repo_chunks(&conn, 3, "h", &[vec![0.7, 0.7]]).unwrap();
+        assert!(VectorStore::load(&conn).unwrap().repos.is_empty(), "the Base default leaves E5 Small vectors out");
+        crate::db::meta_set(&conn, crate::models::TEXT_MODEL_META, crate::models::LEGACY_TEXT_KEY).unwrap();
         let store = VectorStore::load(&conn).unwrap();
         let hits: Vec<i64> = top_similar(&store.repos, &[1.0, 0.0], 3)
             .into_iter()
@@ -906,6 +1042,7 @@ mod tests {
         }
         crate::db::put_repo_chunks(&conn, 1, "h", &[vec![1.0, 0.0]]).unwrap();
         crate::db::put_repo_chunks(&conn, 2, "h", &[vec![0.0, 1.0]]).unwrap();
+        crate::db::meta_set(&conn, crate::models::TEXT_MODEL_META, crate::models::LEGACY_TEXT_KEY).unwrap();
 
         let store = VectorStore::load(&conn).unwrap();
         // both match FTS equally on "tool"; the query vector must break the tie

@@ -14,6 +14,7 @@ use std::{
 
 pub struct Tesseract {
     exe: PathBuf,
+    tessdata: Option<String>,
     revision: String,
 }
 
@@ -27,15 +28,24 @@ impl Tesseract {
                 bail!("Tesseract language {required} missing");
             }
         }
+        let tessdata = reported_tessdata(&languages).map(str::to_owned).or_else(|| {
+            std::env::var("TESSDATA_PREFIX").ok().filter(|dir| !dir.trim().is_empty())
+        });
         let version = run(&exe, &["--version"], None, Instant::now() + timeout)?;
         let mut identity = Sha256::new();
         identity.update(exe.to_string_lossy().as_bytes());
         identity.update(version.as_bytes());
-        identity.update(languages.as_bytes());
+        match &tessdata {
+            Some(dir) => update_language_fingerprint(&mut identity, Path::new(dir))?,
+            // Tesseract 4 names no data directory: replaced language files
+            // with an unchanged list then keep the previous revision.
+            None => identity.update(languages.as_bytes()),
+        }
         let fingerprint: String = identity.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
         Ok(Self {
             exe,
-            revision: format!("tesseract:2:{fingerprint}"),
+            tessdata,
+            revision: format!("tesseract:4:{fingerprint}"),
         })
     }
 
@@ -69,14 +79,47 @@ impl Tesseract {
     fn extract_region(&self, image: &DynamicImage, deadline: Instant) -> Result<String> {
         let mut png = Cursor::new(Vec::new());
         image.write_to(&mut png, ImageFormat::Png)?;
-        let text = run(
-            &self.exe,
-            &["stdin", "stdout", "--psm", "3", "-l", "heb+eng"],
-            Some(png.into_inner()),
-            deadline,
-        )?;
-        Ok(strip_bidi_markers(&text))
+        let mut args = vec!["stdin", "stdout"];
+        if let Some(dir) = &self.tessdata {
+            args.extend(["--tessdata-dir", dir.as_str()]);
+        }
+        args.extend(["--psm", "3", "-l", "heb+eng"]);
+        let text = run(&self.exe, &args, Some(png.into_inner()), deadline)?;
+        Ok(clean_output(&text))
     }
+}
+
+fn clean_output(text: &str) -> String {
+    strip_bidi_markers(&text.replace("\r\n", "\n"))
+}
+
+/// The data directory from a Tesseract 5 `--list-langs` header, e.g.
+/// `List of available languages in "C:\Tesseract-OCR/tessdata/" (4):`.
+fn reported_tessdata(languages: &str) -> Option<&str> {
+    let (_, rest) = languages.lines().next()?.split_once('"')?;
+    Some(rest.rsplit_once('"')?.0).filter(|dir| !dir.is_empty())
+}
+
+/// One bounded line of stderr with control characters and paths removed.
+fn diagnostic_summary(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(&stderr[..stderr.len().min(512)])
+        .split_whitespace()
+        .map(|word| if word.contains(['/', '\\']) { "<path>" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+fn update_language_fingerprint(identity: &mut Sha256, dir: &Path) -> Result<()> {
+    for lang in ["heb", "eng"] {
+        let bytes = std::fs::read(dir.join(format!("{lang}.traineddata")))
+            .with_context(|| format!("read Tesseract language data for {lang}"))?;
+        identity.update(lang.as_bytes());
+        identity.update(Sha256::digest(bytes));
+    }
+    Ok(())
 }
 
 fn paired_column_cut(image: &DynamicImage) -> Option<u32> {
@@ -185,7 +228,7 @@ fn run(exe: &Path, args: &[&str], input: Option<Vec<u8>>, deadline: Instant) -> 
         .args(args)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -196,6 +239,15 @@ fn run(exe: &Path, args: &[&str], input: Option<Vec<u8>>, deadline: Instant) -> 
         let mut stdin = child.stdin.take().expect("piped stdin");
         thread::spawn(move || stdin.write_all(&input));
     }
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let (diagnostics, stderr_head) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        // Keep draining past the summary so a chatty child never blocks.
+        let mut head = Vec::new();
+        let _ = (&mut stderr).take(512).read_to_end(&mut head);
+        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+        let _ = diagnostics.send(head);
+    });
     let stdout = child.stdout.take().expect("piped stdout");
     let (sender, receiver) = mpsc::sync_channel(1);
     thread::spawn(move || {
@@ -217,7 +269,9 @@ fn run(exe: &Path, args: &[&str], input: Option<Vec<u8>>, deadline: Instant) -> 
         }
     };
     if !status.success() {
-        bail!("Tesseract failed ({status})");
+        let head = stderr_head.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or_default();
+        bail!("Tesseract failed ({status}): {}", diagnostic_summary(&head));
     }
     let output = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .context("Tesseract output did not close before timeout")??;
@@ -229,8 +283,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn data_directory_comes_from_tesseract_5_headers_only() {
+        let windows = "List of available languages in \"C:\\Program Files\\Tesseract-OCR/tessdata/\" (4):\neng\nheb\n";
+        assert_eq!(reported_tessdata(windows), Some("C:\\Program Files\\Tesseract-OCR/tessdata/"));
+        let linux = "List of available languages in \"/usr/share/tesseract-ocr/5/tessdata/\" (2):\neng\nheb\n";
+        assert_eq!(reported_tessdata(linux), Some("/usr/share/tesseract-ocr/5/tessdata/"));
+        assert_eq!(reported_tessdata("List of available languages (2):\neng\nheb\n"), None);
+        assert_eq!(reported_tessdata("List of available languages in \"\" (2):\neng\n"), None);
+    }
+
+    #[test]
+    fn diagnostics_are_one_bounded_line_without_paths() {
+        let stderr = b"Error opening data file C:\\Users\\x\\tessdata/heb.traineddata\r\nFailed loading language 'heb'\x07\n";
+        assert_eq!(diagnostic_summary(stderr), "Error opening data file <path> Failed loading language 'heb'");
+        assert!(diagnostic_summary(&[b'a'; 4096]).len() <= 512);
+    }
+
+    #[test]
+    fn language_fingerprint_changes_only_when_the_assets_change() {
+        let dir = std::env::temp_dir().join(format!("magpie-traineddata-test-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let heb = dir.join("heb.traineddata");
+        let eng = dir.join("eng.traineddata");
+        std::fs::write(&heb, b"hebrew-v1").unwrap();
+        std::fs::write(&eng, b"english-v1").unwrap();
+        let fingerprint = || {
+            let mut digest = Sha256::new();
+            update_language_fingerprint(&mut digest, &dir).unwrap();
+            digest.finalize()
+        };
+        let initial = fingerprint();
+        assert_eq!(initial, fingerprint());
+        std::fs::write(&heb, b"hebrew-v2").unwrap();
+        assert_ne!(initial, fingerprint());
+        std::fs::remove_file(heb).unwrap();
+        std::fs::remove_file(eng).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn preserves_logical_text_and_isolates() {
         assert_eq!(strip_bidi_markers("שלום\u{200f} \u{2066}IP 10.0.0.1\u{2069}\u{202c}\n"), "שלום \u{2066}IP 10.0.0.1\u{2069}\n");
+    }
+
+    #[test]
+    fn windows_line_endings_become_plain_newlines() {
+        assert_eq!(clean_output("הבית הסגול\u{200f}\r\nרשימת ציוד\r\n\r\n"), "הבית הסגול\nרשימת ציוד\n\n");
     }
 
     #[test]

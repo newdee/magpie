@@ -76,6 +76,17 @@ pub fn fetch_file(
     dest: &Path,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<()> {
+    fetch_file_cancellable(url, dest, progress, &|| false)
+}
+
+/// [`fetch_file`] that stops between body reads once `cancelled` turns
+/// true. The `.part` file stays so a later request resumes it.
+pub fn fetch_file_cancellable(
+    url: &str,
+    dest: &Path,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
     if dest.is_file() {
         return Ok(());
     }
@@ -86,9 +97,9 @@ pub fn fetch_file(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        match fetch_into_part(url, &part, progress) {
+        match fetch_into_part(url, &part, progress, cancelled) {
             Ok(()) => break,
-            Err(_) if attempt < 4 => {
+            Err(_) if attempt < 4 && !cancelled() => {
                 // the .part file survives; the next attempt resumes from it
                 std::thread::sleep(Duration::from_secs(2));
             }
@@ -103,6 +114,7 @@ fn fetch_into_part(
     url: &str,
     part: &Path,
     progress: &mut dyn FnMut(u64, Option<u64>),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
     let start = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
     let mut req = agent().get(url);
@@ -153,6 +165,10 @@ fn fetch_into_part(
     let mut reader = body.into_reader();
     let mut buf = [0u8; 64 * 1024];
     loop {
+        if cancelled() {
+            file.flush()?;
+            bail!("download cancelled");
+        }
         let n = reader.read(&mut buf)?;
         if n == 0 {
             break;

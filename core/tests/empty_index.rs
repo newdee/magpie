@@ -34,8 +34,8 @@ fn every_pass_survives_an_index_with_no_folders_left() {
     let store = VectorStore::load(&conn).unwrap();
     assert!(store.file_chunks.is_empty() && store.images.is_empty());
     assert!(files::list_folders(&conn).unwrap().is_empty());
-    assert!(files::file_chunk_hashes(&conn).unwrap().is_empty());
-    assert!(files::image_embedding_hashes(&conn).unwrap().is_empty());
+    assert!(files::file_chunk_hashes(&conn, magpie_core::embed::TEXT_EMBED_MODEL_ID).unwrap().is_empty());
+    assert!(files::image_embedding_hashes(&conn, magpie_core::siglip::IMAGE_EMBED_MODEL_ID).unwrap().is_empty());
 
     // and adding a folder back works as on day one
     files::add_folder(&conn, &dir.to_string_lossy()).unwrap();

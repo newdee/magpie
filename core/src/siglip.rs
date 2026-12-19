@@ -16,6 +16,11 @@ use tokenizers::Tokenizer;
 /// (stored vectors are invalidated automatically when it differs).
 pub const IMAGE_EMBED_MODEL_ID: &str = "siglip2-base-patch16-224-int8";
 
+/// Video shots and clipboard images are only embedded in the default space.
+pub fn is_default_space(siglip: &Siglip) -> bool {
+    siglip.namespace == IMAGE_EMBED_MODEL_ID
+}
+
 const REPO: &str = "onnx-community/siglip2-base-patch16-224-ONNX";
 const TEXT_ONNX: &str = "onnx/text_model_quantized.onnx";
 const VISION_ONNX: &str = "onnx/vision_model_quantized.onnx";
@@ -33,6 +38,7 @@ pub struct Siglip {
     mean: [f32; 3],
     std: [f32; 3],
     resample: FilterType,
+    namespace: &'static str,
 }
 
 /// Everything Siglip needs on disk, however it was downloaded.
@@ -69,7 +75,7 @@ impl Siglip {
                 .with_context(|| format!("direct download (hf-hub failed first: {primary})"))?,
         };
         progress("loading".to_string());
-        Self::from_paths(paths, threads)
+        Self::from_paths(paths, threads, IMAGE_EMBED_MODEL_ID)
     }
 
     /// The fallback path on its own: plain static downloads, no hf-hub.
@@ -81,7 +87,55 @@ impl Siglip {
         crate::onnx::environment()?;
         let paths = Self::direct_paths(cache_dir, progress)?;
         progress("loading".to_string());
-        Self::from_paths(paths, threads)
+        Self::from_paths(paths, threads, IMAGE_EMBED_MODEL_ID)
+    }
+
+    /// Namespace of every vector this instance produces.
+    pub fn namespace(&self) -> &'static str {
+        self.namespace
+    }
+
+    /// Loads a catalog model; see [`crate::embed::Embedder::load`].
+    pub fn load(
+        cache_dir: &Path,
+        spec: &'static crate::models::ImageModel,
+        threads: usize,
+        download: bool,
+        progress: &mut dyn FnMut(String),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        crate::onnx::environment()?;
+        if spec.is_default() && download {
+            return Self::new_with_progress(cache_dir, threads, progress);
+        }
+        let snapshot = spec.snapshot(cache_dir);
+        let files = spec.files();
+        if !crate::models::snapshot_ready(&snapshot, &files) {
+            if !download {
+                bail!("{} is not downloaded", spec.label);
+            }
+            crate::models::fetch_snapshot(spec.repo, spec.revision, &snapshot, &files, progress, cancelled)?;
+        }
+        progress("loading".to_string());
+        Self::new_cached(cache_dir, spec, threads)
+    }
+
+    /// Loads a pinned snapshot that is already on disk; never fetches.
+    pub fn new_cached(
+        cache_dir: &Path,
+        spec: &'static crate::models::ImageModel,
+        threads: usize,
+    ) -> Result<Self> {
+        crate::onnx::environment()?;
+        let root = spec.snapshot(cache_dir);
+        let tokenizer_config = root.join("tokenizer_config.json");
+        Self::from_paths(ModelPaths {
+            text: root.join(spec.text.path),
+            vision: root.join(spec.vision.path),
+            tokenizer: root.join("tokenizer.json"),
+            preprocessor: root.join("preprocessor_config.json"),
+            tokenizer_config: tokenizer_config.is_file().then_some(tokenizer_config),
+        }, threads, spec.namespace)
     }
 
     fn hf_hub_paths(cache_dir: &Path) -> Result<ModelPaths> {
@@ -139,7 +193,7 @@ impl Siglip {
         })
     }
 
-    fn from_paths(paths: ModelPaths, threads: usize) -> Result<Self> {
+    fn from_paths(paths: ModelPaths, threads: usize, namespace: &'static str) -> Result<Self> {
         let tokenizer = Tokenizer::from_file(&paths.tokenizer)
             .map_err(|e| anyhow!("load tokenizer: {e}"))?;
         let pad_token = paths
@@ -183,6 +237,7 @@ impl Siglip {
             mean,
             std,
             resample,
+            namespace,
         })
     }
 
@@ -317,7 +372,7 @@ fn loads_both_sessions_from_local_fixtures() {
     std::fs::write(&paths.vision, MODEL).unwrap();
     std::fs::write(&paths.tokenizer, r#"{"model":{"type":"WordLevel","vocab":{"</s>":0},"unk_token":"</s>"}}"#).unwrap();
     std::fs::write(&paths.preprocessor, "{}").unwrap();
-    let loaded = Siglip::from_paths(paths, 1);
+    let loaded = Siglip::from_paths(paths, 1, IMAGE_EMBED_MODEL_ID);
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(loaded.unwrap().pad_id, 0);
 }

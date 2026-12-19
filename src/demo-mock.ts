@@ -138,8 +138,20 @@ const status = {
   // ?welcome=1 opens on the first-start screen
   semantic: (new URLSearchParams(location.search).has("welcome") ? "undecided" : "on") as string,
   semantic_paused: false,
+  image_semantic: true,
   model: "ready",
   image_model: "ready",
+  models: {
+    text: [
+      { key: "e5-small", label: "Multilingual E5 Small", dim: 384, download_mb: 470, downloaded: false },
+      { key: "e5-base-int8", label: "Multilingual E5 Base INT8", dim: 768, download_mb: 278, downloaded: true },
+      { key: "e5-large-int8", label: "Multilingual E5 Large INT8", dim: 1024, download_mb: 561, downloaded: false },
+    ],
+    image: [
+      { key: "siglip2-base-224-int8", label: "SigLIP 2 Base 224 INT8", dim: 768, download_mb: 377, downloaded: true },    ],
+    text_selected: "e5-base-int8",
+    image_selected: "siglip2-base-224-int8",
+  },
   ocr_enabled: false,
   ocr_model: "pp-ocr-v4",
   ocr_status: "",
@@ -1043,16 +1055,27 @@ mockIPC((cmd, args) => {
       status.semantic = on ? "on" : "off";
       status.semantic_paused = false;
       status.model = on ? "ready" : "off";
-      status.image_model = on ? "ready" : "idle";
       return null;
     }
     case "pause_semantic": {
       const pause = (args as { pause: boolean }).pause;
       status.semantic_paused = pause;
       status.model = pause ? "paused" : "ready";
-      status.image_model = pause ? "idle" : "ready";
       return null;
     }
+    case "set_image_semantic":
+      status.image_semantic = (args as { enabled: boolean }).enabled;
+      status.image_model = status.image_semantic ? "ready" : "off";
+      return null;
+    case "pause_image_semantic":
+      status.image_model = (args as { pause: boolean }).pause ? "paused" : "ready";
+      return null;
+    case "set_text_model":
+      status.models.text_selected = (args as { key: string }).key;
+      return null;
+    case "set_image_model":
+      status.models.image_selected = (args as { key: string }).key;
+      return null;
     case "disconnect_github":
       status.has_token = false;
       status.username = "";

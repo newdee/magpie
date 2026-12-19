@@ -145,6 +145,9 @@ pub(crate) fn spawn_launch_sync(app: AppHandle) {
 }
 
 pub(crate) fn spawn_sync(app: AppHandle) {
+    if is_hebrew_local(&app) {
+        return;
+    }
     let state = app.state::<AppState>();
     if state.sync_running.swap(true, Ordering::SeqCst) {
         return; // already running

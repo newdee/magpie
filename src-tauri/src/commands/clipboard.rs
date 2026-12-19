@@ -122,6 +122,9 @@ pub(crate) async fn paste_clip(app: AppHandle, text: String) -> Result<(), Strin
 /// system says it changed, see [`clips::ClipboardWatcher`]); embed new clips
 /// inline when the model is free. Owns its DB connection.
 pub(crate) fn spawn_clip_watcher(app: AppHandle) {
+    if is_hebrew_local(&app) {
+        return;
+    }
     let state = app.state::<AppState>();
     if state.clip_thread_alive.swap(true, Ordering::SeqCst) {
         return; // already running; it reads clip_watch every tick

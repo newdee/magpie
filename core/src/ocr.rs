@@ -49,6 +49,23 @@ impl OcrEngine {
     }
 }
 
+/// True for a temporarily inaccessible image source.
+pub fn retryable_read_error(error: &anyhow::Error) -> bool {
+    use std::io::{Error, ErrorKind::*};
+    error.chain().any(|cause| {
+        let io = cause.downcast_ref::<Error>().or_else(|| {
+            match cause.downcast_ref::<image::ImageError>()? {
+                image::ImageError::IoError(io) => Some(io),
+                _ => None,
+            }
+        });
+        io.is_some_and(|io| {
+            matches!(io.kind(), Interrupted | WouldBlock | TimedOut)
+                || (cfg!(windows) && matches!(io.raw_os_error(), Some(32 | 33)))
+        })
+    })
+}
+
 /// The selectable engines: (id, human-readable label).
 pub const OCR_MODELS: &[(&str, &str)] = &[
     ("pp-ocr-v4", "PP-OCRv4 (15 MB)"),

@@ -21,6 +21,7 @@ pub mod handy;
 mod hebrew;
 pub mod history;
 pub mod launch;
+pub mod models;
 pub mod ocr;
 pub mod onnx;
 pub mod origin;

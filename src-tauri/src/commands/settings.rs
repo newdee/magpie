@@ -24,6 +24,9 @@ pub(crate) const EXPORTABLE_META: &[&str] = &[
     "rescan_minutes",
     "term_notify",
     magpie_core::semantic::META_KEY,
+    magpie_core::semantic::IMAGE_META_KEY,
+    magpie_core::models::TEXT_MODEL_META,
+    magpie_core::models::IMAGE_MODEL_META,
     magpie_core::edit::META_KEY,
     magpie_core::workspace::META_KEY,
     magpie_core::scripts::META_KEY,
@@ -44,6 +47,12 @@ pub(crate) async fn export_settings(
         if let Some(v) = db::meta_get(&conn, key).map_err(err_str)? {
             meta.insert((*key).into(), serde_json::Value::String(v));
         }
+    }
+    let text = magpie_core::semantic::choice(&conn, &state.model_dir).map_err(err_str)?;
+    let image = magpie_core::semantic::image_enabled(&conn, text).map_err(err_str)?;
+    meta.insert(magpie_core::semantic::IMAGE_META_KEY.into(), json!(if image { "1" } else { "0" }));
+    for (key, model) in magpie_core::models::resolved_selection(&conn).map_err(err_str)? {
+        meta.insert(key.into(), json!(model));
     }
     let doc = json!({ "magpie_settings": 1, "meta": meta, "frontend": frontend });
     std::fs::write(&path, serde_json::to_string_pretty(&doc).map_err(err_str)?).map_err(err_str)?;
@@ -67,11 +76,53 @@ pub(crate) async fn import_settings(
     {
         let conn = state.db.lock().await;
         if let Some(meta) = doc.get("meta").and_then(|m| m.as_object()) {
+            use magpie_core::semantic::{IMAGE_META_KEY, META_KEY};
+            for key in [META_KEY, IMAGE_META_KEY, "ocr_enabled", "ocr_pdf"] {
+                if let Some(value) = meta.get(key) {
+                    if !matches!(value.as_str(), Some("0" | "1")) {
+                        return Err(format!("invalid setting {key}"));
+                    }
+                }
+            }
+            if let Some(value) = meta.get("ocr_model") {
+                if !value.as_str().is_some_and(magpie_core::ocr::is_known_model) {
+                    return Err("unknown OCR model in settings".into());
+                }
+            }
+            use magpie_core::models::{IMAGE_MODEL_META, TEXT_MODEL_META};
+            if let Some(value) = meta.get(TEXT_MODEL_META) {
+                if value.as_str().and_then(magpie_core::models::text_model).is_none() {
+                    return Err("unknown text model in settings".into());
+                }
+            }
+            if let Some(value) = meta.get(IMAGE_MODEL_META) {
+                if value.as_str().and_then(magpie_core::models::image_model).is_none() {
+                    return Err("unknown image model in settings".into());
+                }
+            }
+            let mut ocr = state.ocr.lock().unwrap();
+            let tx = db::write_tx(&conn).map_err(err_str)?;
             for key in EXPORTABLE_META {
                 if let Some(v) = meta.get(*key).and_then(|v| v.as_str()) {
-                    db::meta_set(&conn, key, v).map_err(err_str)?;
-                    imported.push(key);
+                    if db::meta_get(&tx, key).map_err(err_str)?.as_deref() != Some(v) {
+                        db::meta_set(&tx, key, v).map_err(err_str)?;
+                        imported.push(key);
+                    }
                 }
+            }
+            // Version 1 snapshots from before separate switches applied
+            // the shared preference to both models.
+            if let Some(v) = meta.get(META_KEY).and_then(|v| v.as_str()) {
+                if !meta.contains_key(IMAGE_META_KEY) {
+                    db::meta_set(&tx, IMAGE_META_KEY, v).map_err(err_str)?;
+                    imported.push(IMAGE_META_KEY);
+                }
+            }
+            tx.commit().map_err(err_str)?;
+            if imported.iter().any(|key| matches!(*key, "ocr_model" | "ocr_enabled")) {
+                state.ocr_generation.fetch_add(1, Ordering::SeqCst);
+                *ocr = None;
+                *state.ocr_status.lock().unwrap() = String::new();
             }
         }
     }
@@ -82,14 +133,12 @@ pub(crate) async fn import_settings(
         if let Ok(Some(lang)) = db::meta_get(&conn, "ui_lang") {
             let _ = refresh_tray_menu(&app, &lang);
         }
-        if imported.iter().any(|key| matches!(*key, "ocr_model" | "ocr_enabled")) {
-            *state.ocr.lock().unwrap() = None;
-            *state.ocr_status.lock().unwrap() = String::new();
-        }
-        if let Ok(Some(v)) = db::meta_get(&conn, "ocr_enabled") {
-            if v == "1" {
-                spawn_ocr_init(app.clone());
-            }
+        if imported.iter().any(|key| matches!(*key, "ocr_model" | "ocr_enabled"))
+            && db::meta_get(&conn, "ocr_enabled").ok().flatten().as_deref() == Some("1")
+        {
+            spawn_ocr_init(app.clone());
+        } else if imported.contains(&"ocr_pdf") {
+            spawn_ocr_index(app.clone());
         }
     }
     // an imported thread cap applies to the loaded models now, as the
@@ -100,11 +149,20 @@ pub(crate) async fn import_settings(
     if imported.contains(&"skip_worktrees") {
         spawn_local_index(app.clone());
     }
-    // semantic search on or off takes effect as the settings switch does
-    if imported.contains(&magpie_core::semantic::META_KEY) {
-        let on = semantic_choice(&state) == magpie_core::semantic::Choice::On;
+    if imported.contains(&magpie_core::models::TEXT_MODEL_META) {
         let app2 = app.clone();
-        tauri::async_runtime::spawn_blocking(move || apply_semantic(&app2, on));
+        tauri::async_runtime::spawn_blocking(move || switch_text_model(&app2));
+    }
+    if imported.contains(&magpie_core::models::IMAGE_MODEL_META) {
+        let app2 = app.clone();
+        tauri::async_runtime::spawn_blocking(move || switch_image_model(&app2));
+    }
+    // semantic search on or off takes effect as the settings switch does
+    if imported.contains(&magpie_core::semantic::META_KEY)
+        || imported.contains(&magpie_core::semantic::IMAGE_META_KEY)
+    {
+        let app2 = app.clone();
+        tauri::async_runtime::spawn_blocking(move || apply_semantic(&app2));
     }
     Ok(doc.get("frontend").cloned().unwrap_or(json!({})))
 }
@@ -176,6 +234,7 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
         (Some(p), Some(t)) => mcp::client_command(p, &t),
         _ => String::new(),
     };
+    let semantic = magpie_core::semantic::choice(&conn, &state.model_dir).map_err(err_str)?;
     Ok(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "repo_count": count,
@@ -232,9 +291,8 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
         "has_token": has_token,
         "token_rejected": token_rejected,
         "model": state.model_status.lock().unwrap().clone(),
-        "semantic": magpie_core::semantic::choice(&conn, &state.model_dir)
-            .map(|c| c.as_str())
-            .unwrap_or("on"),
+        "semantic": semantic.as_str(),
+        "image_semantic": magpie_core::semantic::image_enabled(&conn, semantic).map_err(err_str)?,
         "semantic_paused": state.models_paused.load(Ordering::SeqCst),
         // which models sit in memory right now (a busy lock counts as yes)
         "text_model_loaded": state.embedder.try_lock().map(|g| g.is_some()).unwrap_or(true),
@@ -243,6 +301,7 @@ pub(crate) async fn get_status(state: State<'_, AppState>) -> Result<serde_json:
         "text_model_loading": state.model_initing.load(Ordering::SeqCst),
         "image_model_loading": state.siglip_initing.load(Ordering::SeqCst),
         "image_model": state.siglip_status.lock().unwrap().clone(),
+        "models": model_catalog(&state),
         "ocr_enabled": db::meta_get(&conn, "ocr_enabled")
             .map_err(err_str)?
             .map(|v| v == "1")

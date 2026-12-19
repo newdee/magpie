@@ -8,7 +8,7 @@ use crate::*;
 pub(crate) fn spawn_ffmpeg_check(app: AppHandle) {
     let state = app.state::<AppState>();
     // videos are only searchable with semantic search on (#8)
-    if !models_allowed(&state) {
+    if image_blocked(&app, &state).is_some() {
         return;
     }
     let db_path = state.db_path.clone();
@@ -64,6 +64,7 @@ pub(crate) fn set_video_indexing(app: AppHandle, state: State<'_, AppState>, ena
     db::meta_set(&conn, "video_indexing", if enabled { "1" } else { "0" }).map_err(err_str)?;
     drop(conn);
     if enabled {
+        ensure_image_model(&app);
         spawn_ffmpeg_check(app.clone());
         spawn_video_index(app);
     }

@@ -37,7 +37,7 @@ Use `brew upgrade newdee/tap/magpie` to upgrade this cask, or `brew upgrade --gr
 2. Use `Tab` to switch between Local, Stars, Web and Clipboard. Installed apps appear in Local. To add your starred repositories, connect GitHub in Settings. To search old clips, turn on clipboard history.
 3. Select a result with the arrow keys. Press `→` to preview it, `Enter` for its default action, or `Ctrl+K` for the result's action menu.
 
-On first launch, magpie asks whether to enable semantic search. If you enable it, the text model (about 500 MB) downloads once, and keyword search is available during the download. The image model (about 200 MB) is downloaded when an image, video or copied image is indexed.
+On first launch, magpie asks whether to enable semantic search. If you enable it, the text model (about 280 MB) downloads once, and keyword search is available during the download. The image model (about 200 MB) is downloaded when an image, video or copied image is indexed.
 
 With semantic search off, magpie matches keywords and lists videos by filename. You can change this setting under General or pause the models there or from the tray to free memory (about 0.8 GB on Windows). Keyword search continues until you resume or restart. Existing installations keep their semantic-search setting enabled when upgrading from before this option was introduced.
 
@@ -113,7 +113,7 @@ Masked text displays the beginning and end, with `****` in the middle. Use Show 
 
 ## Search and indexing
 
-magpie combines SQLite FTS5 keyword results (BM25) with local `multilingual-e5-small` embeddings using reciprocal rank fusion. Semantic search works across 100+ languages, so a Chinese query can match English documentation or code, and vice versa.
+magpie combines SQLite FTS5 keyword results (BM25) with local multilingual E5 embeddings using reciprocal rank fusion. Semantic search works across 100+ languages, so a Chinese query can match English documentation or code, and vice versa. New profiles use `multilingual-e5-base` INT8, which needs the least memory. Profiles from earlier versions keep `multilingual-e5-small`. Settings → General also offers Large INT8 for accuracy and Small for speed. Repositories, bookmarks, history and clipboard text are embedded only with Small; with Base or Large they use keyword search.
 
 Long documents and READMEs are indexed in overlapping chunks of about 1,600 characters. They rank by the best matching chunk. Keyword hits show a highlighted excerpt, with ellipses where text was omitted. With vectors held in memory, embedding a query takes about 5 ms. Keyword search remains available during model warmup.
 

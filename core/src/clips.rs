@@ -154,6 +154,10 @@ pub fn embed_pending_clips(
     embedder: &mut Embedder,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<usize> {
+    // only the E5 Small space holds these vectors
+    if !embedder.is_legacy_space() {
+        return Ok(0);
+    }
     let hashes: std::collections::HashMap<i64, String> = {
         let mut stmt = conn.prepare("SELECT clip_id, doc_hash FROM clip_vecs")?;
         let rows = stmt
@@ -364,6 +368,9 @@ pub fn embed_pending_image_clips(
     conn: &Connection,
     siglip: &mut crate::siglip::Siglip,
 ) -> Result<usize> {
+    if !crate::siglip::is_default_space(siglip) {
+        return Ok(0);
+    }
     let mut stmt = conn.prepare(
         "SELECT c.id, c.image FROM clips c
          LEFT JOIN clip_image_vecs v ON v.clip_id = c.id

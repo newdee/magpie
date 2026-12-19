@@ -78,6 +78,7 @@ struct AppState {
     /// Semantic search paused to free the models' memory (tray / settings,
     /// issue #8): no model loads until it is resumed or magpie restarts.
     models_paused: Arc<AtomicBool>,
+    image_paused: Arc<AtomicBool>,
     /// Installed-app list, enumerated once at startup, refreshable on demand.
     apps: Arc<StdMutex<Vec<magpie_core::apps::AppEntry>>>,
     /// App icons as data URLs, by launch target; None = the OS had none.
@@ -97,8 +98,10 @@ struct AppState {
     /// "" (off/unchecked) / download progress / "ready" / "failed: <why>".
     ocr_status: Arc<StdMutex<String>>,
     ocr_initing: Arc<AtomicBool>,
+    ocr_generation: AtomicU64,
     ocr_reinit: Arc<AtomicBool>,
     ocr_indexing: Arc<AtomicBool>,
+    ocr_index_requested: AtomicBool,
     /// Desired state of the clipboard watcher; the thread exits when false.
     clip_watch: Arc<AtomicBool>,
     /// Liveness guard so toggling can't stack watcher threads.
@@ -225,10 +228,9 @@ fn build_tray_menu(
     let sync_item = MenuItem::with_id(app, "sync", l[1], true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", l[2], true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", l[3], true, None::<&str>)?;
-    // pause / resume semantic search (#8), only while it is switched on
+    // pause / resume both embedding models (#8), while either is switched on
     let state = app.state::<AppState>();
-    let pause = if semantic_choice(&state) == magpie_core::semantic::Choice::On {
-        let paused = state.models_paused.load(Ordering::SeqCst);
+    let pause = if let Some(paused) = tray_pause_state(&state) {
         let (id, label) = match (paused, lang == "zh") {
             (false, true) => ("pause", "暂停语义搜索（释放内存）"),
             (false, false) => ("pause", "Pause semantic search (free memory)"),
@@ -556,6 +558,29 @@ mod search_cancel_tests {
             .query_row("SELECT 7", [], |row| row.get(0))
             .expect("a statement started after the flag must run normally");
         assert_eq!(ok, 7);
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::{profile_guard, HEBREW_LOCAL_ID, HEBREW_VALIDATION_ID};
+
+    #[test]
+    fn each_profile_starts_only_under_its_own_identifier() {
+        let env = |keys: &'static [&'static str]| move |k: &str| keys.contains(&k);
+        let normal = "io.github.daniel-os01.magpie-plus";
+        assert!(profile_guard(normal, env(&[])).is_ok());
+        assert!(profile_guard(HEBREW_LOCAL_ID, env(&[])).is_ok());
+        assert!(profile_guard(HEBREW_VALIDATION_ID, env(&[])).is_err());
+        assert!(profile_guard(HEBREW_LOCAL_ID, env(&["MAGPIE_REQUIRE_HEBREW_LOCAL"])).is_ok());
+        assert!(profile_guard(normal, env(&["MAGPIE_REQUIRE_HEBREW_LOCAL"])).is_err());
+        assert!(profile_guard(HEBREW_VALIDATION_ID, env(&["MAGPIE_REQUIRE_HEBREW_LOCAL"])).is_err());
+        let validation = env(&["MAGPIE_REQUIRE_HEBREW_VALIDATION"]);
+        assert!(profile_guard(HEBREW_VALIDATION_ID, validation).is_ok());
+        assert!(profile_guard(HEBREW_LOCAL_ID, validation).is_err());
+        assert!(profile_guard(normal, validation).is_err());
+        let both = env(&["MAGPIE_REQUIRE_HEBREW_LOCAL", "MAGPIE_REQUIRE_HEBREW_VALIDATION"]);
+        assert!(profile_guard(HEBREW_VALIDATION_ID, both).is_err());
     }
 }
 
@@ -1026,9 +1051,28 @@ fn take_launch_request() -> Option<cli::Request> {
 }
 
 const HEBREW_LOCAL_ID: &str = "com.dfine.magpie.hebrew-local";
+/// Synthetic-data validation build: its own data directory, the same
+/// restrictions as Hebrew Local, and it only starts when asked for by name.
+const HEBREW_VALIDATION_ID: &str = "com.dfine.magpie.hebrew-validation";
 
 fn is_hebrew_local(app: &AppHandle) -> bool {
-    app.config().identifier == HEBREW_LOCAL_ID
+    matches!(app.config().identifier.as_str(), HEBREW_LOCAL_ID | HEBREW_VALIDATION_ID)
+}
+
+/// Exits with status 2 unless the identifier is the one the environment
+/// asks for; the validation build never starts without being asked.
+fn profile_guard(identifier: &str, env: impl Fn(&str) -> bool) -> Result<(), &'static str> {
+    let wants_local = env("MAGPIE_REQUIRE_HEBREW_LOCAL");
+    let wants_validation = env("MAGPIE_REQUIRE_HEBREW_VALIDATION");
+    match (wants_local, wants_validation) {
+        (true, true) => Err("Both Hebrew Local profiles were requested."),
+        (true, false) if identifier != HEBREW_LOCAL_ID => Err("Expected the Hebrew Local build."),
+        (false, true) if identifier != HEBREW_VALIDATION_ID => Err("Expected the Hebrew validation build."),
+        (false, false) if identifier == HEBREW_VALIDATION_ID => {
+            Err("The Hebrew validation build needs MAGPIE_REQUIRE_HEBREW_VALIDATION=1.")
+        }
+        _ => Ok(()),
+    }
 }
 
 pub fn run() {
@@ -1042,11 +1086,9 @@ pub fn run() {
         std::env::set_var("GDK_BACKEND", "x11");
     }
     let context = tauri::generate_context!();
-    if std::env::var_os("MAGPIE_REQUIRE_HEBREW_LOCAL").is_some()
-        && context.config().identifier != HEBREW_LOCAL_ID
-    {
-        eprintln!("Expected the Hebrew Local build. Exiting before plugins and data access.");
-        return;
+    if let Err(reason) = profile_guard(&context.config().identifier, |k| std::env::var_os(k).is_some()) {
+        eprintln!("{reason} Exiting before plugins and data access.");
+        std::process::exit(2);
     }
     // `mut` is only exercised by the macOS activation-policy call below.
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -1094,12 +1136,13 @@ pub fn run() {
             // starts; doing it here is too late for the palette window.
             let data_dir = app.path().app_data_dir()?;
             if is_hebrew_local(app.handle()) {
-                if data_dir.file_name().and_then(|s| s.to_str()) != Some(HEBREW_LOCAL_ID) {
+                let identifier = app.config().identifier.clone();
+                if data_dir.file_name().and_then(|s| s.to_str()) != Some(identifier.as_str()) {
                     return Err(anyhow::anyhow!("unexpected data directory for Hebrew Local").into());
                 }
                 log::info!("Hebrew Local data directory: {}", data_dir.display());
                 if let Some(window) = app.get_webview_window("main") {
-                    window.set_title("Magpie Plus (Local)")?;
+                    window.set_title(app.config().product_name.as_deref().unwrap_or("Magpie Plus (Local)"))?;
                 }
             }
             let db_path = data_dir.join("stars.db");
@@ -1152,7 +1195,7 @@ pub fn run() {
                 embedder: Arc::new(StdMutex::new(None)),
                 model_status: Arc::new(StdMutex::new("loading".into())),
                 siglip: Arc::new(StdMutex::new(None)),
-                siglip_status: Arc::new(StdMutex::new("loading".into())),
+                siglip_status: Arc::new(StdMutex::new(IMAGE_MODEL_IDLE.into())),
                 sync_running: Arc::new(AtomicBool::new(false)),
                 local_indexing: Arc::new(AtomicBool::new(false)),
                 video_indexing: Arc::new(AtomicBool::new(false)),
@@ -1163,6 +1206,7 @@ pub fn run() {
                 siglip_initing: Arc::new(AtomicBool::new(false)),
                 siglip_reinit: Arc::new(AtomicBool::new(false)),
                 models_paused: Arc::new(AtomicBool::new(false)),
+                image_paused: Arc::new(AtomicBool::new(false)),
                 apps: Arc::new(StdMutex::new(Vec::new())),
                 app_icons: Arc::new(StdMutex::new(std::collections::HashMap::new())),
                 icon_stamps: Arc::new(StdMutex::new(std::collections::HashMap::new())),
@@ -1172,8 +1216,10 @@ pub fn run() {
                 ocr: Arc::new(StdMutex::new(None)),
                 ocr_status: Arc::new(StdMutex::new(String::new())),
                 ocr_initing: Arc::new(AtomicBool::new(false)),
+                ocr_generation: AtomicU64::new(0),
                 ocr_reinit: Arc::new(AtomicBool::new(false)),
                 ocr_indexing: Arc::new(AtomicBool::new(false)),
+                ocr_index_requested: AtomicBool::new(false),
                 clip_watch: Arc::new(AtomicBool::new(clipboard_enabled)),
                 clip_thread_alive: Arc::new(AtomicBool::new(false)),
                 mcp: Arc::new(StdMutex::new(None)),
@@ -1242,7 +1288,7 @@ pub fn run() {
                     // off the main thread: a pause waits for a pass to let go
                     "pause" | "resume" => {
                         let (app, pause) = (app.clone(), event.id.as_ref() == "pause");
-                        std::thread::spawn(move || pause_models_now(&app, pause));
+                        std::thread::spawn(move || pause_all_models_now(&app, pause));
                     }
                     _ => {}
                 });
@@ -1309,21 +1355,7 @@ pub fn run() {
                 log::info!("first start: showing the welcome screen");
                 show_window(app.handle());
             }
-            // the image model only when something already needs it; an index
-            // pass or a copied image loads it later if that changes
-            {
-                let state = app.state::<AppState>();
-                let needed = db::open(&state.db_path)
-                    .ok()
-                    .and_then(|c| files::needs_image_model(&c).ok())
-                    .unwrap_or(true); // unsure: keep the old behaviour
-                if needed {
-                    spawn_siglip_init(app.handle().clone());
-                } else {
-                    *state.siglip_status.lock().unwrap() = IMAGE_MODEL_IDLE.into();
-                    log::info!("no images, videos or image clips indexed; image model stays unloaded");
-                }
-            }
+            apply_image(app.handle());
             // OCR is opt-in; only spin it up when the user enabled it
             {
                 let state = app.state::<AppState>();

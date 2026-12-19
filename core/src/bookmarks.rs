@@ -232,6 +232,10 @@ pub fn embed_pending_bookmarks(
     embedder: &mut Embedder,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<usize> {
+    // only the E5 Small space holds these vectors
+    if !embedder.is_legacy_space() {
+        return Ok(0);
+    }
     let hashes: std::collections::HashMap<i64, String> = {
         let mut stmt = conn.prepare("SELECT bookmark_id, doc_hash FROM bookmark_vecs")?;
         let rows = stmt

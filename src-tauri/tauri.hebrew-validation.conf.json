@@ -1,0 +1,9 @@
+{
+  "productName": "Magpie Plus (Validation)",
+  "identifier": "com.dfine.magpie.hebrew-validation",
+  "build": {
+    "beforeDevCommand": "pnpm dev --port 1422 --strictPort",
+    "devUrl": "http://localhost:1422"
+  },
+  "bundle": { "active": false, "createUpdaterArtifacts": false }
+}

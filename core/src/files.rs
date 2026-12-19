@@ -93,7 +93,7 @@ const CHUNK_OVERLAP: usize = 200;
 const MAX_CHUNKS_PER_FILE: usize = 128;
 
 /// Image formats indexed for SigLIP visual search (no text content stored).
-const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+pub(crate) const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
 const FILE_THUMB_EDGE: u32 = 384;
 const FILE_THUMB_REVISION: i64 = 1;
 
@@ -558,17 +558,9 @@ impl<'a> Scan<'a> {
                 name = excluded.name, ext = excluded.ext,
                 size = excluded.size, mtime = excluded.mtime,
                 thumb = excluded.thumb, thumb_revision = excluded.thumb_revision,
-                content = CASE
-                    WHEN (files.ocr_revision IS NOT NULL OR files.ocr_mtime IS NOT NULL)
-                         AND lower(excluded.ext) IN ('jpg','jpeg','png','webp','bmp','gif','pdf')
-                         AND trim(coalesce(excluded.content, '')) = ''
-                    THEN files.content ELSE excluded.content END,
-                ocr_revision = CASE
-                    WHEN (files.ocr_revision IS NOT NULL OR files.ocr_mtime IS NOT NULL)
-                         AND lower(excluded.ext) IN ('jpg','jpeg','png','webp','bmp','gif','pdf')
-                         AND trim(coalesce(excluded.content, '')) = ''
-                    THEN files.ocr_revision ELSE NULL END,
-                ocr_mtime = NULL, ocr_attempt_revision = NULL, changed = excluded.changed",
+                content = excluded.content, ocr_revision = NULL,
+                ocr_mtime = NULL, ocr_attempt_revision = NULL, changed = excluded.changed
+             WHERE files.mtime IS NOT excluded.mtime OR files.size IS NOT excluded.size",
             params![folder_id, path_str, name, ext, size, mtime, content, changed, thumb, FILE_THUMB_REVISION],
         ).context("upsert indexed file")?;
         self.report.indexed += 1;
@@ -1047,14 +1039,18 @@ pub fn chunk_text(content: &str) -> Vec<String> {
 
 // ---------- embeddings ----------
 
-pub fn file_chunk_hashes(conn: &Connection) -> Result<HashMap<i64, String>> {
+pub fn file_chunk_hashes(conn: &Connection, namespace: &str) -> Result<HashMap<i64, String>> {
     // every chunk of a file carries the same per-file hash
-    let mut stmt = conn.prepare("SELECT DISTINCT file_id, doc_hash FROM file_chunks")?;
+    let mut stmt = conn.prepare("SELECT DISTINCT file_id, doc_hash FROM file_chunks WHERE model = ?1")?;
     let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+        .query_map([namespace], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<HashMap<_, _>>>()?;
     Ok(rows)
 }
+
+/// A file needs vectors when its text changed or the active model has none.
+pub(crate) const TEXT_EMBED_PENDING: &str = "content IS NOT NULL AND (text_embed_dirty = 1
+    OR NOT EXISTS(SELECT 1 FROM file_chunks c WHERE c.file_id = files.id AND c.model = ?1))";
 
 /// Embed every file whose content changed, one vector per chunk. Blocking;
 /// run via spawn_blocking. Returns the number of files (re-)embedded.
@@ -1063,78 +1059,88 @@ pub fn embed_pending_files(
     embedder: &mut Embedder,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<usize> {
-    let hashes = file_chunk_hashes(conn)?;
-    // images (content NULL) live in the SigLIP space, not here
-    let pending: Vec<(i64, String, Vec<String>)> = {
-        let mut stmt = conn
-            .prepare("SELECT id, name, path, content FROM files WHERE content IS NOT NULL")?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .filter_map(|(id, name, path, content)| {
-                let hash = embed::doc_hash(&format!("{name}\n{path}\n{content}"));
-                if hashes.get(&id) == Some(&hash) {
-                    None
-                } else {
-                    let mut chunks = chunk_text(&content);
-                    if chunks.is_empty() {
-                        chunks.push(String::new()); // name+path still embeds
-                    }
-                    let docs: Vec<String> = chunks
-                        .iter()
-                        .map(|c| format!("{name}\n{path}\n{c}"))
-                        .collect();
-                    Some((id, hash, docs))
-                }
-            })
-            .collect()
-    };
-
-    let total = pending.len();
-    let mut done = 0usize;
+    use crate::threads::{self, Model};
+    let model = embedder.namespace();
+    let total = conn.query_row(
+        &format!("SELECT count(*) FROM files WHERE {TEXT_EMBED_PENDING}"),
+        [model],
+        |r| r.get::<_, i64>(0),
+    )? as usize;
+    let mut done = 0;
+    let mut cursor = 0;
+    let mut processed = 0usize;
     progress(0, total);
-    for (id, hash, docs) in &pending {
-        // a reload wants the model: end here, its catch-up pass resumes at
-        // this file. Checked per batch, not per file, because one file can
-        // be thousands of chunks (the size cap goes up to unlimited).
-        let stop = || crate::threads::stopping(crate::threads::Model::Text);
-        if stop() {
+    while !threads::stopping(Model::Text) {
+        let pending = {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT id, name, path, content,
+                    (SELECT doc_hash FROM file_chunks
+                     WHERE file_id = files.id AND model = ?1 AND chunk_idx = 0)
+                 FROM files WHERE {TEXT_EMBED_PENDING} AND id > ?2
+                 ORDER BY id LIMIT 8",
+            ))?;
+            let rows = stmt.query_map(params![model, cursor], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if pending.is_empty() {
             break;
         }
-        let mut vecs = Vec::with_capacity(docs.len());
-        for batch in docs.chunks(EMBED_BATCH) {
-            if stop() {
-                break;
+        for (id, name, path, content, existing_hash) in pending {
+            if threads::stopping(Model::Text) {
+                return Ok(done);
             }
-            vecs.extend(embedder.embed_passages(batch)?);
-        }
-        if vecs.len() < docs.len() {
-            break; // stopped mid-file: nothing written, the file stays pending
-        }
-        // one transaction per file: a crash mid-write must never leave a file
-        // with the new hash but only some of its chunks (it would never heal)
-        let tx = crate::db::write_tx(conn)?;
-        tx.execute("DELETE FROM file_chunks WHERE file_id = ?1", [id])?;
-        for (idx, vec) in vecs.iter().enumerate() {
-            let bytes: Vec<u8> = vec.iter().flat_map(|f| f.to_le_bytes()).collect();
-            tx.execute(
-                "INSERT INTO file_chunks(file_id, chunk_idx, doc_hash, dim, vec)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, idx as i64, hash, vec.len() as i64, bytes],
-            )?;
-        }
-        tx.commit()?;
-        done += 1;
-        if done.is_multiple_of(4) || done == total {
-            progress(done, total);
+            cursor = id;
+            let hash = embed::doc_hash(&format!("{name}\n{path}\n{content}"));
+            let mut vectors = Vec::new();
+            if existing_hash.as_deref() != Some(hash.as_str()) {
+                let mut chunks = chunk_text(&content);
+                if chunks.is_empty() {
+                    chunks.push(String::new());
+                }
+                for batch in chunks.chunks(EMBED_BATCH) {
+                    if threads::stopping(Model::Text) {
+                        return Ok(done);
+                    }
+                    let docs: Vec<_> = batch.iter().map(|chunk| format!("{name}\n{path}\n{chunk}")).collect();
+                    vectors.extend(embedder.embed_passages(&docs)?);
+                }
+                anyhow::ensure!(vectors.len() == chunks.len(), "incomplete file embeddings");
+            }
+            if threads::stopping(Model::Text) {
+                return Ok(done);
+            }
+            let tx = crate::db::write_tx(conn)?;
+            // OCR or a flush of filesystem events may have replaced this file
+            // while its vectors were being computed.
+            if tx.execute(
+                "UPDATE files SET text_embed_dirty = 0
+                 WHERE id = ?1 AND name = ?2 AND path = ?3 AND content = ?4
+                   AND (?5 IS NULL OR EXISTS(SELECT 1 FROM file_chunks
+                        WHERE file_id = ?1 AND model = ?6 AND chunk_idx = 0 AND doc_hash = ?5))",
+                params![id, name, path, content, vectors.is_empty().then_some(hash.as_str()), model],
+            )? == 0 {
+                continue;
+            }
+            if !vectors.is_empty() {
+                tx.execute("DELETE FROM file_chunks WHERE file_id = ?1 AND model = ?2", params![id, model])?;
+                for (idx, vec) in vectors.iter().enumerate() {
+                    let bytes: Vec<u8> = vec.iter().flat_map(|f| f.to_le_bytes()).collect();
+                    tx.execute(
+                        "INSERT INTO file_chunks(file_id, model, chunk_idx, doc_hash, dim, vec)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![id, model, idx as i64, hash, vec.len() as i64, bytes],
+                    )?;
+                }
+                done += 1;
+            }
+            tx.commit()?;
+            processed += 1;
+            if processed.is_multiple_of(4) || processed == total {
+                progress(processed, total);
+            }
         }
     }
     // drop chunks for deleted files
@@ -1146,10 +1152,10 @@ pub fn embed_pending_files(
 }
 
 /// All chunk vectors as (file_id, vec); file_id repeats across its chunks.
-pub fn all_file_chunk_embeddings(conn: &Connection) -> Result<Vec<(i64, Vec<f32>)>> {
-    let mut stmt = conn.prepare("SELECT file_id, dim, vec FROM file_chunks")?;
+pub fn all_file_chunk_embeddings(conn: &Connection, namespace: &str) -> Result<Vec<(i64, Vec<f32>)>> {
+    let mut stmt = conn.prepare("SELECT file_id, dim, vec FROM file_chunks WHERE model = ?1")?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map([namespace], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as usize, r.get::<_, Vec<u8>>(2)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1166,16 +1172,6 @@ pub fn all_file_chunk_embeddings(conn: &Connection) -> Result<Vec<(i64, Vec<f32>
 }
 
 // ---------- image embeddings (SigLIP space) ----------
-
-/// Wipe stored image vectors if they came from a different model.
-pub fn ensure_image_embed_model(conn: &Connection) -> Result<()> {
-    let stored = crate::db::meta_get(conn, "image_embed_model")?;
-    if stored.as_deref() != Some(crate::siglip::IMAGE_EMBED_MODEL_ID) {
-        conn.execute("DELETE FROM image_embeddings", [])?;
-        crate::db::meta_set(conn, "image_embed_model", crate::siglip::IMAGE_EMBED_MODEL_ID)?;
-    }
-    Ok(())
-}
 
 fn image_doc_hash(path: &str, mtime: i64, size: i64) -> String {
     embed::doc_hash(&format!("{path}|{mtime}|{size}"))
@@ -1226,31 +1222,31 @@ fn make_thumb(img: &image::DynamicImage, edge: u32) -> Option<Vec<u8>> {
         .map(|_| out.into_inner())
 }
 
-pub fn image_embedding_hashes(conn: &Connection) -> Result<HashMap<i64, String>> {
-    let mut stmt = conn.prepare("SELECT file_id, doc_hash FROM image_embeddings")?;
+pub fn image_embedding_hashes(conn: &Connection, namespace: &str) -> Result<HashMap<i64, String>> {
+    let mut stmt = conn.prepare("SELECT file_id, doc_hash FROM image_embeddings WHERE model = ?1")?;
     let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+        .query_map([namespace], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<HashMap<_, _>>>()?;
     Ok(rows)
 }
 
-fn put_image_embedding(conn: &Connection, file_id: i64, doc_hash: &str, vec: &[f32]) -> Result<()> {
+fn put_image_embedding(conn: &Connection, namespace: &str, file_id: i64, doc_hash: &str, vec: &[f32]) -> Result<()> {
     let bytes: Vec<u8> = vec.iter().flat_map(|f| f.to_le_bytes()).collect();
     conn.execute(
-        "INSERT INTO image_embeddings(file_id, doc_hash, dim, vec) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(file_id) DO UPDATE SET doc_hash = excluded.doc_hash,
-                                            dim = excluded.dim, vec = excluded.vec",
-        params![file_id, doc_hash, vec.len() as i64, bytes],
+        "INSERT INTO image_embeddings(file_id, model, doc_hash, dim, vec) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(file_id, model) DO UPDATE SET doc_hash = excluded.doc_hash,
+                                                   dim = excluded.dim, vec = excluded.vec",
+        params![file_id, namespace, doc_hash, vec.len() as i64, bytes],
     )?;
     Ok(())
 }
 
 /// All usable image vectors (dim = 0 "failed" markers are skipped).
-pub fn all_image_embeddings(conn: &Connection) -> Result<Vec<(i64, Vec<f32>)>> {
+pub fn all_image_embeddings(conn: &Connection, namespace: &str) -> Result<Vec<(i64, Vec<f32>)>> {
     let mut stmt =
-        conn.prepare("SELECT file_id, dim, vec FROM image_embeddings WHERE dim > 0")?;
+        conn.prepare("SELECT file_id, dim, vec FROM image_embeddings WHERE dim > 0 AND model = ?1")?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map([namespace], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as usize, r.get::<_, Vec<u8>>(2)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1301,8 +1297,8 @@ pub fn embed_pending_images(
     siglip: &mut crate::siglip::Siglip,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<usize> {
-    ensure_image_embed_model(conn)?;
-    let hashes = image_embedding_hashes(conn)?;
+    let namespace = siglip.namespace();
+    let hashes = image_embedding_hashes(conn, namespace)?;
     let exts = IMAGE_EXTS
         .iter()
         .map(|e| format!("'{e}'"))
@@ -1344,11 +1340,11 @@ pub fn embed_pending_images(
         match image::open(Path::new(path)) {
             Ok(img) => {
                 match siglip.embed_dynamic(img) {
-                    Ok(vec) => put_image_embedding(conn, *id, hash, &vec)?,
-                    Err(_) => put_image_embedding(conn, *id, hash, &[])?,
+                    Ok(vec) => put_image_embedding(conn, namespace, *id, hash, &vec)?,
+                    Err(_) => put_image_embedding(conn, namespace, *id, hash, &[])?,
                 }
             }
-            Err(_) => put_image_embedding(conn, *id, hash, &[])?, // failed marker
+            Err(_) => put_image_embedding(conn, namespace, *id, hash, &[])?, // failed marker
         }
         done += 1;
         if done.is_multiple_of(5) || done == total {
@@ -1585,40 +1581,31 @@ pub fn pdf_ocr_plan(path: &Path) -> Option<(Vec<u32>, String)> {
 /// (CCITT, JBIG2, JPX) are silently skipped — the accepted coverage gap of
 /// extracting instead of rendering (rendering would need pdfium).
 pub fn pdf_page_images(path: &Path, pages: &[u32], max_pages: usize) -> Vec<image::DynamicImage> {
-    let Ok(doc) = lopdf::Document::load(path) else {
-        return Vec::new();
-    };
-    let page_ids = doc.get_pages();
-    let mut out = Vec::new();
-    for page_no in pages.iter().take(max_pages) {
-        let Some(&page_id) = page_ids.get(page_no) else {
-            continue;
-        };
-        let (resources, _) = match doc.get_page_resources(page_id) {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        let Some(xobjects) = resources
-            .and_then(|r| r.get(b"XObject").ok())
-            .and_then(|o| resolve_dict(&doc, o))
-        else {
-            continue;
-        };
-        let mut best: Option<(u64, image::DynamicImage)> = None;
-        for (_, obj) in xobjects.iter() {
-            let Some(img) = xobject_image(&doc, obj) else {
-                continue;
-            };
-            let px = (img.width() as u64) * (img.height() as u64);
-            if best.as_ref().map(|(b, _)| px > *b).unwrap_or(true) {
-                best = Some((px, img));
-            }
-        }
-        if let Some((_, img)) = best {
-            out.push(img);
-        }
+    match pdf_page_images_iter(path, pages, max_pages) {
+        Ok(images) => images.flatten().collect(),
+        Err(_) => Vec::new(),
     }
-    out
+}
+
+/// Decode one scheduled page at a time. A missing or unsupported page
+/// image is represented explicitly so the caller can preserve prior OCR.
+pub fn pdf_page_images_iter<'a>(
+    path: &Path,
+    pages: &'a [u32],
+    max_pages: usize,
+) -> Result<impl Iterator<Item = Option<image::DynamicImage>> + 'a> {
+    let doc = lopdf::Document::load(path)?;
+    let page_ids = doc.get_pages();
+    Ok(pages.iter().take(max_pages).map(move |page_no| {
+        let page_id = *page_ids.get(page_no)?;
+        let (resources, _) = doc.get_page_resources(page_id).ok()?;
+        let xobjects = resources
+            .and_then(|r| r.get(b"XObject").ok())
+            .and_then(|o| resolve_dict(&doc, o))?;
+        xobjects.iter()
+            .filter_map(|(_, obj)| xobject_image(&doc, obj))
+            .max_by_key(|img| u64::from(img.width()) * u64::from(img.height()))
+    }))
 }
 
 fn resolve_dict<'a>(
@@ -2108,6 +2095,16 @@ mod tests {
             }).unwrap(),
             ("recognized".into(), "test".into(), true),
         );
+        image::RgbImage::new(320, 640).save(&path).unwrap();
+        conn.execute("UPDATE files SET mtime = mtime - 1", []).unwrap();
+        index_folders(&conn, |_| {}).unwrap();
+        assert_eq!(
+            conn.query_row("SELECT content, ocr_revision FROM files", [], |r| {
+                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))
+            }).unwrap(),
+            (None, None),
+        );
+        assert!(files_fts_search(&conn, "recognized", 10).unwrap().is_empty());
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
@@ -2366,10 +2363,10 @@ mod tests {
         let img_id: i64 = conn
             .query_row("SELECT id FROM files WHERE name = 'image.png'", [], |r| r.get(0))
             .unwrap();
-        put_image_embedding(&conn, img_id, "h", &[]).unwrap();
-        assert!(all_image_embeddings(&conn).unwrap().is_empty());
-        put_image_embedding(&conn, img_id, "h2", &[0.5, 0.5]).unwrap();
-        assert_eq!(all_image_embeddings(&conn).unwrap().len(), 1);
+        put_image_embedding(&conn, crate::siglip::IMAGE_EMBED_MODEL_ID, img_id, "h", &[]).unwrap();
+        assert!(all_image_embeddings(&conn, crate::siglip::IMAGE_EMBED_MODEL_ID).unwrap().is_empty());
+        put_image_embedding(&conn, crate::siglip::IMAGE_EMBED_MODEL_ID, img_id, "h2", &[0.5, 0.5]).unwrap();
+        assert_eq!(all_image_embeddings(&conn, crate::siglip::IMAGE_EMBED_MODEL_ID).unwrap().len(), 1);
 
         // incremental: nothing re-indexed when unchanged
         let report2 = index_folders(&conn, |_| {}).unwrap();

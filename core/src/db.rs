@@ -428,6 +428,13 @@ fn migrate_steps(conn: &Connection) -> Result<()> {
     // and the page summary Firefox records; filled by the next history sync
     ensure_column(conn, "history", "first_visit", "INTEGER")?;
     ensure_column(conn, "history", "description", "TEXT")?;
+    ensure_column(conn, "files", "text_embed_dirty", "INTEGER NOT NULL DEFAULT 1")?;
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_files_text_embed_pending
+         ON files(id) WHERE text_embed_dirty = 1 AND content IS NOT NULL;",
+    )?;
+    conn.execute_batch(CHANGED_FILE_TEXT_TRIGGER)?;
+    conn.execute_batch(CHANGED_FILE_VECTORS_TRIGGER)?;
     ensure_column(conn, "files", "ocr_revision", "TEXT")?;
     ensure_column(conn, "files", "thumb_revision", "INTEGER NOT NULL DEFAULT 0")?;
     ensure_column(conn, "files", "ocr_attempt_revision", "TEXT")?;
@@ -462,6 +469,106 @@ fn migrate_steps(conn: &Connection) -> Result<()> {
     )?;
     repair_unc_folders(conn)?;
     migrate_hebrew_index(conn)?;
+    migrate_vector_namespaces(conn)?;
+    migrate_legacy_text_model(conn)?;
+    Ok(())
+}
+
+const CHANGED_FILE_TEXT_TRIGGER: &str = "
+    CREATE TRIGGER IF NOT EXISTS mark_changed_file_text_embedding
+    AFTER UPDATE OF content, name, path ON files
+    WHEN new.content IS NOT old.content OR new.name IS NOT old.name
+      OR new.path IS NOT old.path BEGIN
+        UPDATE files SET text_embed_dirty = 1 WHERE id = new.id;
+        DELETE FROM file_chunks WHERE file_id = new.id;
+    END;";
+
+const CHANGED_FILE_VECTORS_TRIGGER: &str = "
+    CREATE TRIGGER IF NOT EXISTS invalidate_changed_file_vectors
+    AFTER UPDATE OF mtime, size ON files
+    WHEN new.mtime IS NOT old.mtime OR new.size IS NOT old.size BEGIN
+        DELETE FROM image_embeddings WHERE file_id = old.id;
+        DELETE FROM video_shots WHERE file_id = old.id;
+        DELETE FROM video_index WHERE file_id = old.id;
+    END;";
+
+/// Key file and image vectors by the model that produced them, so vectors
+/// from another model, revision or export are never compared with the
+/// active space and survive until a replacement has been built.
+const LEGACY_TEXT_MODEL_CHECK: &str = "legacy_text_model_check";
+
+/// Profiles from before the Base default ran E5 Small without recording
+/// it. One that was used then (the evidence `semantic::choice` reads, or
+/// the switch already on) keeps Small; an unused one gets the default.
+/// Runs once, on a new profile's first open too, so later use never pins it.
+fn migrate_legacy_text_model(conn: &Connection) -> Result<()> {
+    if meta_get(conn, LEGACY_TEXT_MODEL_CHECK)?.as_deref() == Some("1") {
+        return Ok(());
+    }
+    let used: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM repo_chunks) OR EXISTS(SELECT 1 FROM file_chunks)
+             OR EXISTS(SELECT 1 FROM bookmark_vecs) OR EXISTS(SELECT 1 FROM history_vecs)
+             OR EXISTS(SELECT 1 FROM clip_vecs) OR EXISTS(SELECT 1 FROM image_embeddings)
+             OR EXISTS(SELECT 1 FROM folders)
+             OR EXISTS(SELECT 1 FROM meta WHERE key = 'token' OR (key = 'semantic' AND value = '1'))",
+        [],
+        |r| r.get(0),
+    )?;
+    if used && meta_get(conn, crate::models::TEXT_MODEL_META)?.is_none() {
+        meta_set(conn, crate::models::TEXT_MODEL_META, crate::models::LEGACY_TEXT_KEY)?;
+    }
+    meta_set(conn, LEGACY_TEXT_MODEL_CHECK, "1")?;
+    Ok(())
+}
+
+fn migrate_vector_namespaces(conn: &Connection) -> Result<()> {
+    const KEY: &str = "vector_namespaces";
+    if meta_get(conn, KEY)?.as_deref() == Some("1") {
+        return Ok(());
+    }
+    // Earlier builds wiped image vectors whenever this id changed, so the
+    // surviving rows all belong to the recorded model.
+    let image_model = meta_get(conn, "image_embed_model")?
+        .unwrap_or_else(|| "unrecorded".into());
+    // A rename re-parses triggers that name the replaced tables.
+    conn.execute_batch(
+        "DROP TRIGGER IF EXISTS mark_changed_file_text_embedding;
+         DROP TRIGGER IF EXISTS invalidate_changed_file_vectors;
+         CREATE TABLE file_chunks_ns (
+             file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+             model     TEXT NOT NULL,
+             chunk_idx INTEGER NOT NULL,
+             doc_hash  TEXT NOT NULL,
+             dim       INTEGER NOT NULL,
+             vec       BLOB NOT NULL,
+             PRIMARY KEY (file_id, model, chunk_idx)
+         );
+         CREATE TABLE image_embeddings_ns (
+             file_id  INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+             model    TEXT NOT NULL,
+             doc_hash TEXT NOT NULL,
+             dim      INTEGER NOT NULL,
+             vec      BLOB NOT NULL,
+             PRIMARY KEY (file_id, model)
+         );",
+    )?;
+    conn.execute(
+        "INSERT INTO file_chunks_ns SELECT file_id, ?1, chunk_idx, doc_hash, dim, vec FROM file_chunks",
+        [crate::embed::TEXT_EMBED_MODEL_ID],
+    )?;
+    conn.execute(
+        "INSERT INTO image_embeddings_ns SELECT file_id, ?1, doc_hash, dim, vec FROM image_embeddings",
+        [image_model],
+    )?;
+    conn.execute_batch(
+        "DROP TABLE file_chunks;
+         ALTER TABLE file_chunks_ns RENAME TO file_chunks;
+         DROP TABLE image_embeddings;
+         ALTER TABLE image_embeddings_ns RENAME TO image_embeddings;",
+    )?;
+    conn.execute_batch(CHANGED_FILE_TEXT_TRIGGER)?;
+    conn.execute_batch(CHANGED_FILE_VECTORS_TRIGGER)?;
+    meta_set(conn, KEY, "1")?;
     Ok(())
 }
 
@@ -906,6 +1013,130 @@ mod tests {
     }
 
     #[test]
+    fn legacy_vectors_keep_their_model_and_other_spaces_are_never_loaded() {
+        let conn = open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO folders(id, path) VALUES (1, '/w');
+             INSERT INTO files(id, folder_id, path, name, ext, size, mtime, content, text_embed_dirty)
+             VALUES (1, 1, '/w/a.txt', 'a.txt', 'txt', 1, 1, 'alpha', 0),
+                    (2, 1, '/w/b.png', 'b.png', 'png', 1, 1, NULL, 0);
+             DROP TRIGGER mark_changed_file_text_embedding;
+             DROP TRIGGER invalidate_changed_file_vectors;
+             DROP TABLE file_chunks;
+             DROP TABLE image_embeddings;
+             CREATE TABLE file_chunks (file_id INTEGER NOT NULL, chunk_idx INTEGER NOT NULL,
+                 doc_hash TEXT NOT NULL, dim INTEGER NOT NULL, vec BLOB NOT NULL,
+                 PRIMARY KEY (file_id, chunk_idx));
+             CREATE TABLE image_embeddings (file_id INTEGER PRIMARY KEY, doc_hash TEXT NOT NULL,
+                 dim INTEGER NOT NULL, vec BLOB NOT NULL);
+             INSERT INTO file_chunks VALUES (1, 0, 'h', 1, x'0000803f');
+             INSERT INTO image_embeddings VALUES (2, 'h', 1, x'0000803f');
+             DELETE FROM meta WHERE key = 'vector_namespaces';",
+        )
+        .unwrap();
+        meta_set(&conn, "image_embed_model", crate::siglip::IMAGE_EMBED_MODEL_ID).unwrap();
+        migrate(&conn).unwrap();
+        let models = |table: &str| -> Vec<String> {
+            let mut stmt = conn.prepare(&format!("SELECT model FROM {table} ORDER BY model")).unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(models("file_chunks"), [crate::embed::TEXT_EMBED_MODEL_ID]);
+        assert_eq!(models("image_embeddings"), [crate::siglip::IMAGE_EMBED_MODEL_ID]);
+        assert_eq!(crate::files::all_file_chunk_embeddings(&conn, crate::embed::TEXT_EMBED_MODEL_ID).unwrap(), [(1, vec![1.0])]);
+        assert_eq!(crate::files::all_image_embeddings(&conn, crate::siglip::IMAGE_EMBED_MODEL_ID).unwrap(), [(2, vec![1.0])]);
+
+        // Another model's rows coexist and stay out of the active space.
+        conn.execute_batch(
+            "INSERT INTO file_chunks VALUES (1, 'other-text', 0, 'h', 2, x'0000803f0000803f');
+             INSERT INTO image_embeddings VALUES (2, 'other-image', 'h', 2, x'0000803f0000803f');",
+        )
+        .unwrap();
+        assert_eq!(crate::files::all_file_chunk_embeddings(&conn, crate::embed::TEXT_EMBED_MODEL_ID).unwrap(), [(1, vec![1.0])]);
+        assert_eq!(crate::files::all_image_embeddings(&conn, crate::siglip::IMAGE_EMBED_MODEL_ID).unwrap(), [(2, vec![1.0])]);
+        conn.execute("DELETE FROM file_chunks WHERE model = ?1", [crate::embed::TEXT_EMBED_MODEL_ID])
+            .unwrap();
+        assert!(crate::files::file_chunk_hashes(&conn, crate::embed::TEXT_EMBED_MODEL_ID).unwrap().is_empty());
+        let pending: i64 = conn
+            .query_row(
+                &format!("SELECT count(*) FROM files WHERE {}", crate::files::TEXT_EMBED_PENDING),
+                [crate::embed::TEXT_EMBED_MODEL_ID],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 1, "a file without active-model vectors is queued");
+
+        // A touched file with the same text keeps its text vectors.
+        conn.execute("UPDATE files SET mtime = 5 WHERE id = 1", []).unwrap();
+        assert_eq!(models("file_chunks"), ["other-text"]);
+
+        // Changed files lose every model's vectors and shots; a rerun is a no-op.
+        conn.execute_batch(
+            "INSERT INTO video_index(file_id, mtime) VALUES (2, 1);
+             INSERT INTO video_shots(file_id, start_ms, end_ms, ts_ms) VALUES (2, 0, 1, 0);",
+        )
+        .unwrap();
+        conn.execute("UPDATE files SET content = 'beta' WHERE id = 1", []).unwrap();
+        conn.execute("UPDATE files SET mtime = 2 WHERE id = 2", []).unwrap();
+        assert!(models("file_chunks").is_empty() && models("image_embeddings").is_empty());
+        let shots: i64 = conn
+            .query_row("SELECT (SELECT count(*) FROM video_shots) + (SELECT count(*) FROM video_index)", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(shots, 0);
+        migrate(&conn).unwrap();
+    }
+
+    #[test]
+    fn switching_models_loads_only_their_spaces_and_switching_back_reuses_vectors() {
+        use crate::models::{IMAGE_MODEL_META, TEXT_MODEL_META};
+        use crate::search::VectorStore;
+        let conn = open_in_memory().unwrap();
+        let small = crate::embed::TEXT_EMBED_MODEL_ID;
+        let base = crate::models::text_model("e5-base-int8").unwrap().namespace;
+        let siglip = crate::siglip::IMAGE_EMBED_MODEL_ID;
+        let retired = "siglip2-large-patch16-256-c03fb63d-int8-1024";
+        conn.execute_batch(
+            "INSERT INTO folders(id, path) VALUES (1, '/w');
+             INSERT INTO files(id, folder_id, path, name, ext, size, mtime, content, text_embed_dirty)
+             VALUES (1, 1, '/w/a.txt', 'a.txt', 'txt', 1, 1, 'alpha', 0),
+                    (2, 1, '/w/b.png', 'b.png', 'png', 1, 1, NULL, 0);
+             INSERT INTO clips(id, content, content_hash, first_copied, last_copied) VALUES (1, 'c', 'h', 1, 1);
+             INSERT INTO clip_vecs VALUES (1, 'h', 1, x'0000803f');",
+        )
+        .unwrap();
+        for (model, file, dim) in [(small, 1, 1), (base, 1, 2), (siglip, 2, 1), (retired, 2, 2)] {
+            let table = if file == 1 { "file_chunks(file_id, model, chunk_idx," } else { "image_embeddings(file_id, model," };
+            let idx = if file == 1 { "0," } else { "" };
+            let vec = [0u8, 0, 0x80, 0x3f].repeat(dim);
+            conn.execute(
+                &format!("INSERT INTO {table} doc_hash, dim, vec) VALUES (?1, ?2, {idx} 'h', ?3, ?4)"),
+                params![file, model, dim as i64, vec],
+            )
+            .unwrap();
+        }
+        let dims = |s: &VectorStore| (s.file_chunks[0].1.len(), s.images[0].1.len(), s.clips.len());
+
+        assert_eq!(dims(&VectorStore::load(&conn).unwrap()), (2, 1, 0), "the Base default never loads E5 Small vectors");
+        meta_set(&conn, TEXT_MODEL_META, "e5-small").unwrap();
+        assert_eq!(dims(&VectorStore::load(&conn).unwrap()), (1, 1, 1));
+        meta_set(&conn, TEXT_MODEL_META, "e5-base-int8").unwrap();
+        meta_set(&conn, IMAGE_MODEL_META, "siglip2-large-256-int8").unwrap();
+        let store = VectorStore::load(&conn).unwrap();
+        assert_eq!(dims(&store), (2, 1, 0), "Small-only sources stay out of other spaces; retired image keys fall back");
+        assert_eq!((store.file_chunks.len(), store.images.len()), (1, 1));
+        meta_set(&conn, TEXT_MODEL_META, "e5-small").unwrap();
+        meta_set(&conn, IMAGE_MODEL_META, "siglip2-base-224-int8").unwrap();
+        assert_eq!(dims(&VectorStore::load(&conn).unwrap()), (1, 1, 1), "earlier vectors are reused");
+        let pending: i64 = conn
+            .query_row(
+                &format!("SELECT count(*) FROM files WHERE {}", crate::files::TEXT_EMBED_PENDING),
+                [small],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 0, "switching back queues nothing");
+    }
+
+    #[test]
     fn hebrew_keyword_search_preserves_text_and_ranks_exact_matches_first() {
         let conn = open_in_memory().unwrap();
         conn.execute("INSERT INTO folders(id, path) VALUES (1, '/w')", [])
@@ -1207,6 +1438,57 @@ mod tests {
         drop(open(&path).unwrap());
         assert_eq!(schema_version(&conn), after_fix, "and only once");
         drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn profiles_from_before_the_base_default_keep_e5_small_and_new_ones_get_base() {
+        use crate::models::{selected_text, TEXT_MODEL_META};
+        let dir = std::env::temp_dir().join(format!("magpie-text-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let selected = |name: &str| {
+            let conn = open(&dir.join(name)).unwrap();
+            (meta_get(&conn, TEXT_MODEL_META).unwrap(), selected_text(&conn).unwrap().key)
+        };
+        // an earlier build: same schema, no selection and no record of this check
+        let legacy = |name: &str, state: &str| {
+            let conn = open(&dir.join(name)).unwrap();
+            conn.execute(
+                "DELETE FROM meta WHERE key IN (?1, ?2)",
+                [LEGACY_TEXT_MODEL_CHECK, TEXT_MODEL_META],
+            )
+            .unwrap();
+            conn.execute_batch(state).unwrap();
+        };
+
+        assert_eq!(selected("fresh.db"), (None, "e5-base-int8"));
+        {
+            let conn = open(&dir.join("fresh.db")).unwrap();
+            conn.execute_batch(
+                "INSERT INTO folders(id, path) VALUES (1, '/w');
+                 INSERT INTO meta(key, value) VALUES ('semantic', '1');",
+            )
+            .unwrap();
+        }
+        assert_eq!(selected("fresh.db"), (None, "e5-base-int8"), "later use never pins a fresh profile");
+
+        legacy("vectors.db", "INSERT INTO clips(id, content, content_hash, first_copied, last_copied) VALUES (1, 'c', 'h', 1, 1);
+                              INSERT INTO clip_vecs VALUES (1, 'h', 1, x'0000803f');");
+        assert_eq!(selected("vectors.db"), (Some("e5-small".into()), "e5-small"));
+        let conn = open(&dir.join("vectors.db")).unwrap();
+        assert_eq!(crate::search::VectorStore::load(&conn).unwrap().clips.len(), 1, "384-d vectors stay searchable");
+        drop(conn);
+        legacy("semantic-on.db", "INSERT INTO meta(key, value) VALUES ('semantic', '1')");
+        assert_eq!(selected("semantic-on.db").1, "e5-small");
+        legacy("folders.db", "INSERT INTO folders(id, path) VALUES (1, '/w')");
+        assert_eq!(selected("folders.db").1, "e5-small");
+
+        legacy("explicit.db", "INSERT INTO folders(id, path) VALUES (1, '/w');
+                               INSERT INTO meta(key, value) VALUES ('text_model', 'e5-large-int8');");
+        assert_eq!(selected("explicit.db"), (Some("e5-large-int8".into()), "e5-large-int8"));
+
+        legacy("unused.db", "INSERT INTO meta(key, value) VALUES ('ui_lang', 'en')");
+        assert_eq!(selected("unused.db"), (None, "e5-base-int8"), "nothing to stay compatible with");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

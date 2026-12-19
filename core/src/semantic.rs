@@ -1,5 +1,6 @@
 //! Whether semantic search is on: the text and image models, downloaded on
-//! first use (~500 MB and ~200 MB) and held in memory while running.
+//! first use (~280 MB for the default E5 Base, ~380 MB) and held in memory
+//! while running.
 //!
 //! Issue #8: a fresh install used to start downloading the text model the
 //! moment it opened, and nobody could turn the models off. Keyword search,
@@ -54,6 +55,28 @@ pub fn set(conn: &Connection, on: bool) -> Result<()> {
     db::meta_set(conn, META_KEY, if on { "1" } else { "0" })
 }
 
+pub const IMAGE_META_KEY: &str = "image_semantic";
+
+/// Existing profiles inherit their original shared preference until either
+/// setting is explicitly changed.
+pub fn image_enabled(conn: &Connection, text: Choice) -> Result<bool> {
+    Ok(match db::meta_get(conn, IMAGE_META_KEY)?.as_deref() {
+        Some("1") => true,
+        Some("0") => false,
+        _ => text == Choice::On,
+    })
+}
+
+pub fn set_text_independently(conn: &Connection, previous: Choice, enabled: bool) -> Result<()> {
+    let tx = db::write_tx(conn)?;
+    if db::meta_get(&tx, IMAGE_META_KEY)?.is_none() && previous != Choice::Undecided {
+        db::meta_set(&tx, IMAGE_META_KEY, if previous == Choice::On { "1" } else { "0" })?;
+    }
+    set(&tx, enabled)?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn used_before(conn: &Connection, model_dir: &Path) -> Result<bool> {
     let model_on_disk = ["models--intfloat--multilingual-e5-small", "manual-e5"]
         .iter()
@@ -87,6 +110,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn image_preference_is_independent_after_migrating_the_shared_switch() {
+        let conn = db::open_in_memory().unwrap();
+        for previous in [Choice::On, Choice::Off] {
+            conn.execute("DELETE FROM meta WHERE key = ?1", [IMAGE_META_KEY]).unwrap();
+            let was_on = previous == Choice::On;
+            set(&conn, was_on).unwrap();
+            assert_eq!(image_enabled(&conn, previous).unwrap(), was_on);
+            set_text_independently(&conn, previous, !was_on).unwrap();
+            let text = choice(&conn, &tmp("split")).unwrap();
+            assert_eq!(text == Choice::On, !was_on);
+            assert_eq!(image_enabled(&conn, text).unwrap(), was_on);
+            db::meta_set(&conn, IMAGE_META_KEY, if was_on { "0" } else { "1" }).unwrap();
+            assert_eq!(image_enabled(&conn, text).unwrap(), !was_on);
+            assert_eq!(choice(&conn, &tmp("split")).unwrap(), text);
+        }
     }
 
     #[test]

@@ -495,6 +495,15 @@ pub fn index_video(
     mtime: i64,
     opts: DecodeOpts,
 ) -> Result<usize> {
+    // shots are kept in the default image space only
+    if !crate::siglip::is_default_space(siglip) {
+        return Ok(0);
+    }
+    let size: i64 = conn.query_row(
+        "SELECT size FROM files WHERE id = ?1 AND mtime = ?2 AND path = ?3",
+        params![file_id, mtime, path],
+        |r| r.get(0),
+    )?;
     let (shots, duration_ms) = detect_shots(path, opts)?;
     let mut reps: Vec<(usize, i64)> = Vec::new(); // (shot idx, ts)
     for (si, s) in shots.iter().enumerate() {
@@ -504,8 +513,7 @@ pub fn index_video(
     }
     reps.truncate(MAX_REPS_PER_VIDEO);
 
-    conn.execute("DELETE FROM video_shots WHERE file_id = ?1", params![file_id])?;
-    let mut stored = 0usize;
+    let mut rows = Vec::new();
     for (si, ts) in reps {
         let s = &shots[si];
         let Ok(img) = frame_at(path, ts, opts) else { continue };
@@ -513,22 +521,35 @@ pub fn index_video(
         let mut emb = siglip.embed_dynamic(img)?;
         l2_normalize(&mut emb);
         let blob: Vec<u8> = emb.iter().flat_map(|f| f.to_le_bytes()).collect();
-        conn.execute(
+        rows.push((s.start_ms, s.end_ms, ts, thumb, blob));
+    }
+    let tx = crate::db::write_tx(conn)?;
+    let still_current: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM files WHERE id = ?1 AND mtime = ?2 AND path = ?3 AND size = ?4)",
+        params![file_id, mtime, path, size],
+        |r| r.get(0),
+    )?;
+    if !still_current {
+        return Ok(0);
+    }
+    tx.execute("DELETE FROM video_shots WHERE file_id = ?1", params![file_id])?;
+    let stored = rows.len();
+    for (start, end, ts, thumb, blob) in rows {
+        tx.execute(
             "INSERT INTO video_shots (file_id, start_ms, end_ms, ts_ms, thumb, embedding, model)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 file_id,
-                s.start_ms,
-                s.end_ms,
+                start,
+                end,
                 ts,
                 thumb,
                 blob,
                 crate::siglip::IMAGE_EMBED_MODEL_ID
             ],
         )?;
-        stored += 1;
     }
-    conn.execute(
+    tx.execute(
         "INSERT INTO video_index (file_id, mtime, duration_ms, shot_count, indexed_at)
          VALUES (?1, ?2, ?3, ?4, strftime('%s','now'))
          ON CONFLICT(file_id) DO UPDATE SET
@@ -536,13 +557,16 @@ pub fn index_video(
            shot_count = excluded.shot_count, indexed_at = excluded.indexed_at",
         params![file_id, mtime, duration_ms, shots.len() as i64],
     )?;
+    tx.commit()?;
     Ok(stored)
 }
 
 /// All shot embeddings for the in-memory vector store: (shot_id, vector).
-pub fn all_shot_embeddings(conn: &Connection) -> Result<Vec<(i64, Vec<f32>)>> {
-    let mut stmt = conn.prepare("SELECT id, embedding FROM video_shots WHERE embedding IS NOT NULL")?;
-    let rows = stmt.query_map([], |r| {
+pub fn all_shot_embeddings(conn: &Connection, namespace: &str) -> Result<Vec<(i64, Vec<f32>)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, embedding FROM video_shots WHERE embedding IS NOT NULL AND model = ?1",
+    )?;
+    let rows = stmt.query_map([namespace], |r| {
         let id: i64 = r.get(0)?;
         let blob: Vec<u8> = r.get(1)?;
         Ok((id, blob))

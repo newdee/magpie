@@ -560,12 +560,76 @@ interface Status {
   /// semantic search (#8): "undecided" = a fresh install before the welcome screen
   semantic: "on" | "off" | "undecided";
   semantic_paused: boolean;
+  image_semantic: boolean;
+  models?: ModelCatalog;
   /// the effective selection-search chord; empty when the user removed it
   hotkey_selection: string;
   hotkey_selection_default: string;
   note_path: string;
   hf_endpoint: string;
   version: string;
+}
+
+interface CatalogModel {
+  key: string;
+  label: string;
+  dim: number;
+  download_mb: number;
+  downloaded: boolean;
+}
+
+interface ModelCatalog {
+  text: CatalogModel[];
+  image: CatalogModel[];
+  text_selected: string;
+  image_selected: string;
+}
+
+/// what each choice trades, from the synthetic Hebrew/English measurements
+const MODEL_NOTES: Record<string, string> = {
+  "e5-small":
+    "384-dimension vectors. Fastest queries, more memory than Base. Also embeds repositories, bookmarks, history and clipboard text.",
+  "e5-base-int8":
+    "768-dimension INT8. The default: least memory, accuracy close to Small. Searches files only; repositories, bookmarks, history and clipboard text use keyword search.",
+  "e5-large-int8":
+    "1024-dimension INT8. Best cross-language accuracy, about 1 GB in memory and slower. Searches files only.",
+};
+
+function ModelChoice({
+  models,
+  selected,
+  onPick,
+}: {
+  models: CatalogModel[];
+  selected: string;
+  onPick: (key: string) => void;
+}) {
+  const current = models.find((m) => m.key === selected);
+  if (models.length < 2) return null;
+  return (
+    <>
+      <div className="pill-row">
+        {models.map((m) => (
+          <button
+            key={m.key}
+            className={`source ${m.key === selected ? "active" : ""}`}
+            title={t(MODEL_NOTES[m.key] ?? "")}
+            onClick={() => onPick(m.key)}
+          >
+            {m.label} · {m.download_mb} MB{m.downloaded ? "" : " ↓"}
+          </button>
+        ))}
+      </div>
+      {current && (
+        <span className="set-desc">
+          {t(MODEL_NOTES[current.key] ?? "")}{" "}
+          {current.downloaded
+            ? t("Downloaded.")
+            : tf("Downloads {mb} MB when it loads.", { mb: current.download_mb })}
+        </span>
+      )}
+    </>
+  );
 }
 
 interface StarsProgress {
@@ -1671,6 +1735,23 @@ export default function App() {
     // Clipboard is the exception — its whole point is "what did I just copy",
     // so an empty query lists the most recent clips.
     const srcId = (sourcesRef.current[srcIdx] ?? sourcesRef.current[0]).id;
+    // Image searches use the file index alone, even for launcher keywords.
+    if (srcId === "local" && localScopeRef.current === "images") {
+      if (!q.trim()) {
+        show([]);
+        return;
+      }
+      try {
+        const hits = await invoke<Hit[]>("search_local", { query: q, scope: "images" });
+        if (seq === searchSeqRef.current && sourceRef.current === srcIdx) show(hits);
+      } catch (e) {
+        if (seq === searchSeqRef.current && sourceRef.current === srcIdx) {
+          show([]);
+          setLastError(String(e));
+        }
+      }
+      return;
+    }
     // `dl` / `最近下载`: the newest files in the Downloads folder
     if (/^(dl|最近下载)$/i.test(q.trim())) {
       try {
@@ -2078,17 +2159,20 @@ export default function App() {
     setBinCompleted(null);
     setBinNoAccess(false);
     if (imageQuery) {
+      const seq = ++searchSeqRef.current;
       invoke<Hit[]>("search_by_image", {
         path: imageQuery.path ?? null,
         bytesB64: imageQuery.bytesB64 ?? null,
       })
         .then((hits) => {
-          if (imageQueryRef.current !== imageQuery) return; // stale
-          setResults(hits);
+          if (seq !== searchSeqRef.current || imageQueryRef.current !== imageQuery) return;
+          setResults(localScope === "images" ? hits.filter((h) => h.kind === "file") : hits);
           setSelected(0);
           setLastError(null);
         })
-        .catch((e) => setLastError(String(e)));
+        .catch((e) => {
+          if (seq === searchSeqRef.current && imageQueryRef.current === imageQuery) setLastError(String(e));
+        });
       return;
     }
     followKeyRef.current = null;
@@ -4111,6 +4195,8 @@ export default function App() {
     source === "github-stars"
       ? starsProgress !== null || (status?.syncing ?? false)
       : localProgress !== null || (status?.local_indexing ?? false);
+  const textModel = status?.models?.text.find((m) => m.key === status.models?.text_selected);
+  const imageModel = status?.models?.image.find((m) => m.key === status.models?.image_selected);
   const modelWarming = status !== null && status.model === "loading";
   const modelFailed = status !== null && status.model.startsWith("failed");
 
@@ -4119,13 +4205,13 @@ export default function App() {
     : lastError
     ? tf("error: {e}", { e: lastError })
     : modelFailed
-      ? t("model download failed, keyword search only (set a mirror in settings)")
+      ? t("Text embedding model failed to load")
       : status?.semantic_paused
-        ? t("semantic search paused, keyword search only")
+        ? t("Text embedding paused")
       : modelWarming
-        ? t("preparing semantic model (first run downloads ~500 MB)")
+        ? tf("preparing {model}", { model: textModel?.label ?? t("Text embedding") })
         : source === "local" && status?.image_model === "loading"
-          ? t("preparing image model (first run downloads ~200 MB)")
+          ? tf("preparing {model}", { model: imageModel?.label ?? t("Image embedding") })
           : status
             ? source === "github-stars"
               ? tf("{n} repos indexed", { n: status.repo_count })
@@ -5373,11 +5459,9 @@ export default function App() {
                   <div className="set-row stack">
                     <div className="set-head">
                       <div className="set-label">
-                        <span className="set-name">{t("Semantic search")}</span>
+                        <span className="set-name">{t("Text embedding")}</span>
                         <span className="set-desc">
-                          {t(
-                            "Finds things by meaning with a model that runs on this computer (~500 MB download, some memory while running). Off: search matches words; apps and tools work the same.",
-                          )}
+                          {t("Searches text and recognized OCR by meaning.")}
                         </span>
                       </div>
                       <div className="pill-row">
@@ -5402,6 +5486,20 @@ export default function App() {
                         ))}
                       </div>
                     </div>
+                    {status?.semantic === "on" && status.models && (
+                      <ModelChoice
+                        models={status.models.text}
+                        selected={status.models.text_selected}
+                        onPick={async (key) => {
+                          try {
+                            await invoke("set_text_model", { key });
+                            await refreshStatus();
+                          } catch (e) {
+                            setLastError(String(e));
+                          }
+                        }}
+                      />
+                    )}
                     {status?.semantic === "on" && (
                       <div className="set-links">
                         <button
@@ -5416,8 +5514,68 @@ export default function App() {
                           }}
                         >
                           {status.semantic_paused
-                            ? t("Resume semantic search")
-                            : t("Pause it to free memory, e.g. for a game")}
+                            ? t("Resume text embedding")
+                            : t("Pause text embedding")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="set-row stack">
+                    <div className="set-head">
+                      <div className="set-label">
+                        <span className="set-name">{t("Image embedding")}</span>
+                        <span className="set-desc">
+                          {t("Searches images, video shots and image clips by visual similarity.")}
+                        </span>
+                      </div>
+                      <div className="pill-row">
+                        {[false, true].map((enabled) => (
+                          <button
+                            key={String(enabled)}
+                            className={`source ${status?.image_semantic === enabled ? "active" : ""}`}
+                            onClick={async () => {
+                              try {
+                                await invoke("set_image_semantic", { enabled });
+                                await refreshStatus();
+                              } catch (e) {
+                                setLastError(String(e));
+                              }
+                            }}
+                          >
+                            {t(enabled ? "on" : "off")}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {status?.image_semantic && status.models && (
+                      <ModelChoice
+                        models={status.models.image}
+                        selected={status.models.image_selected}
+                        onPick={async (key) => {
+                          try {
+                            await invoke("set_image_model", { key });
+                            await refreshStatus();
+                          } catch (e) {
+                            setLastError(String(e));
+                          }
+                        }}
+                      />
+                    )}
+                    {status?.image_semantic && (
+                      <div className="set-links">
+                        <button
+                          className="link-btn"
+                          onClick={async () => {
+                            try {
+                              await invoke("pause_image_semantic", { pause: status.image_model !== "paused" });
+                              await refreshStatus();
+                            } catch (e) {
+                              setLastError(String(e));
+                            }
+                          }}
+                        >
+                          {status.image_model === "paused" ? t("Resume image embedding") : t("Pause image embedding")}
                         </button>
                       </div>
                     )}
@@ -5453,11 +5611,14 @@ export default function App() {
                     <div className="model-status">
                       <span>
                         <span className={`status-dot ${status?.model === "ready" ? "ok" : ""}`} />
-                        {t("Semantic model")} —{" "}
+                        {t("Semantic model")}
+                        {textModel ? ` (${textModel.label})` : ""} —{" "}
                         {status?.model === "ready"
                           ? t("ready")
                           : status?.model === "loading"
-                            ? t("downloading (~500 MB, first run)…")
+                            ? textModel && !textModel.downloaded
+                              ? tf("preparing; downloads {mb} MB first", { mb: textModel.download_mb })
+                              : t("loading into memory")
                             : status?.model === "off"
                               ? t("off")
                               : status?.model === "paused"
@@ -5466,14 +5627,17 @@ export default function App() {
                       </span>
                       <span>
                         <span className={`status-dot ${status?.image_model === "ready" ? "ok" : ""}`} />
-                        {t("Image model")} —{" "}
+                        {t("Image model")}
+                        {imageModel ? ` (${imageModel.label})` : ""} —{" "}
                         {status?.image_model === "ready"
                           ? t("ready")
                           : status?.image_model === "loading"
-                            ? t("downloading (~200 MB, first run)…")
-                            : status?.semantic !== "on"
+                            ? imageModel && !imageModel.downloaded
+                              ? tf("preparing; downloads {mb} MB first", { mb: imageModel.download_mb })
+                              : t("loading into memory")
+                            : status?.image_model === "off"
                               ? t("off")
-                              : status?.semantic_paused
+                              : status?.image_model === "paused"
                                 ? t("paused, memory freed")
                                 : status?.image_model === "idle"
                                   ? t("not loaded; loads once an image, video or image clip is indexed")
@@ -6091,7 +6255,9 @@ export default function App() {
                   </div>
 
                   {status?.ocr_model === "tesseract" && (
-                    <form className="set-row" onSubmit={async (event) => {
+                    <form className="set-row" onKeyDown={(event) => {
+                      if (event.key === "Enter") event.stopPropagation();
+                    }} onSubmit={async (event) => {
                       event.preventDefault();
                       const path = String(new FormData(event.currentTarget).get("exe") ?? "");
                       try {
@@ -7611,14 +7777,14 @@ function Welcome({
           <>
             <p className="welcome-title">{t("Search by meaning?")}</p>
             <p className="welcome-text">
-              {t("With semantic search, “unpaid bill from the plumber” finds the plumbing invoice even when no word matches. It runs a model on this computer: about 500 MB to download once, and some memory while magpie runs.")}
+              {t("With semantic search, “unpaid bill from the plumber” finds the plumbing invoice even when no word matches. It runs a model on this computer: about 280 MB to download once, and some memory while magpie runs.")}
             </p>
             <p className="welcome-text">
               {t("Without it, search matches words, and apps, tools and everything else work the same. You can change this any time in Settings → General.")}
             </p>
             <div className="welcome-choice">
               <button className="primary-btn" disabled={busy} onClick={() => void choose(true)}>
-                {t("Turn it on (downloads ~500 MB)")}
+                {t("Turn it on (downloads ~280 MB)")}
               </button>
               <button className="ghost-btn" disabled={busy} onClick={() => void choose(false)}>
                 {t("Not now")}
