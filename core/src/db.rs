@@ -461,27 +461,7 @@ fn migrate_steps(conn: &Connection) -> Result<()> {
         "#,
     )?;
     repair_unc_folders(conn)?;
-    migrate_file_revision_trigger(conn)?;
     migrate_hebrew_index(conn)?;
-    Ok(())
-}
-
-fn migrate_file_revision_trigger(conn: &Connection) -> Result<()> {
-    const KEY: &str = "files_rev_trigger_version";
-    if meta_get(conn, KEY)?.as_deref() == Some("1") {
-        return Ok(());
-    }
-    // Older builds may lack the WHEN clause. Repair once, atomically:
-    // repeated schema changes race live inserts on other connections.
-    conn.execute_batch(
-        "DROP TRIGGER IF EXISTS files_rev_au;
-         CREATE TRIGGER files_rev_au AFTER UPDATE OF path, folder_id ON files
-         WHEN old.path IS NOT new.path OR old.folder_id IS NOT new.folder_id BEGIN
-             INSERT INTO meta(key, value) VALUES ('files_rev', '1')
-             ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
-         END;",
-    )?;
-    meta_set(conn, KEY, "1")?;
     Ok(())
 }
 
