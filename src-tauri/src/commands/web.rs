@@ -13,15 +13,9 @@ pub(crate) async fn search_web(
 ) -> Result<Vec<serde_json::Value>, String> {
     let scope = scope.unwrap_or_else(|| "all".into());
     let limit = limit.unwrap_or(40);
-    let qvec = if query.trim().is_empty() {
-        None
-    } else {
-        match state.embedder.try_lock() {
-            Ok(mut g) => g.as_mut().and_then(|e| e.embed_query(&query).ok()),
-            Err(_) => None,
-        }
-    };
-    let Some(conn) = take_state_search_conn(&state).await else {
+    let ticket = state_search_ticket(&state);
+    let qvec = query_vectors_async(&state, &query, false, ticket).await?.text;
+    let Some(conn) = take_state_search_conn_at(&state, ticket).await else {
         return Ok(Vec::new()); // superseded; the frontend drops stale answers
     };
     let store = state.store.lock().unwrap();

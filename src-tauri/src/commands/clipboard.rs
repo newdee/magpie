@@ -9,27 +9,10 @@ pub(crate) async fn search_clips(
     limit: Option<usize>,
 ) -> Result<Vec<ClipHit>, String> {
     let limit = limit.unwrap_or(50);
-    let qvec = if query.trim().is_empty() {
-        None
-    } else {
-        match state.embedder.try_lock() {
-            Ok(mut guard) => match guard.as_mut() {
-                Some(e) => e.embed_query(&query).ok(),
-                None => None,
-            },
-            Err(_) => None, // bulk embed in progress; keyword-only is fine
-        }
-    };
     // image clips answer to descriptions via SigLIP's text encoder
-    let image_qvec = if query.trim().is_empty() {
-        None
-    } else {
-        match state.siglip.try_lock() {
-            Ok(mut guard) => guard.as_mut().and_then(|s| s.embed_query(&query).ok()),
-            Err(_) => None,
-        }
-    };
-    let Some(conn) = take_state_search_conn(&state).await else {
+    let ticket = state_search_ticket(&state);
+    let QueryVectors { text: qvec, image: image_qvec, .. } = query_vectors_async(&state, &query, true, ticket).await?;
+    let Some(conn) = take_state_search_conn_at(&state, ticket).await else {
         return Ok(Vec::new()); // superseded; the frontend drops stale answers
     };
     let store = state.store.lock().unwrap();

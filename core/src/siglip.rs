@@ -241,6 +241,9 @@ impl Siglip {
     /// Embed an already-decoded image (lets callers reuse one decode for
     /// both thumbnailing and embedding).
     pub fn embed_dynamic(&mut self, img: image::DynamicImage) -> Result<Vec<f32>> {
+        // a search waiting for a text query vector gets it before this image
+        // (see crate::threads::answer_queries)
+        crate::threads::answer_queries(crate::threads::Model::Image, |q| self.embed_query(q));
         let s = self.img_size;
         let img = img
             .resize_exact(s, s, self.resample) // SigLIP squashes to square, no crop

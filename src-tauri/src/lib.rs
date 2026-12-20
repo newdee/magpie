@@ -49,7 +49,8 @@ struct AppState {
     search_interrupt: magpie_core::rusqlite::InterruptHandle,
     /// Bumped by every incoming search; a search that finds a newer ticket
     /// than its own when it reaches the head of the queue skips its work.
-    search_gen: AtomicU64,
+    /// Shared with the threads that wait for query vectors.
+    search_gen: Arc<AtomicU64>,
     embedder: Arc<StdMutex<Option<Embedder>>>,
     model_status: Arc<StdMutex<String>>,
     siglip: Arc<StdMutex<Option<Siglip>>>,
@@ -237,8 +238,32 @@ async fn take_search_conn<'a>(
     interrupt: &magpie_core::rusqlite::InterruptHandle,
     gen: &AtomicU64,
 ) -> Option<tokio::sync::MutexGuard<'a, magpie_core::rusqlite::Connection>> {
+    let ticket = search_ticket(interrupt, gen);
+    take_search_conn_at(db, gen, ticket).await
+}
+
+/// A search's place in line, taken when the search starts. A search that
+/// waits for something first (its query vectors: up to
+/// `threads::QUERY_WAIT` while an embed pass holds a model) must take it
+/// before the wait, or an older keystroke whose wait ended later takes the
+/// connection after the newer one, interrupts it, and the query on screen
+/// shows no files (5 of 10 typed queries in a test, before this).
+fn search_ticket(interrupt: &magpie_core::rusqlite::InterruptHandle, gen: &AtomicU64) -> u64 {
     let ticket = gen.fetch_add(1, Ordering::SeqCst) + 1;
     interrupt.interrupt();
+    ticket
+}
+
+/// The search connection for `ticket` (see [`search_ticket`]), or None once
+/// a newer search has a ticket.
+async fn take_search_conn_at<'a>(
+    db: &'a AsyncMutex<magpie_core::rusqlite::Connection>,
+    gen: &AtomicU64,
+    ticket: u64,
+) -> Option<tokio::sync::MutexGuard<'a, magpie_core::rusqlite::Connection>> {
+    if gen.load(Ordering::SeqCst) != ticket {
+        return None;
+    }
     let conn = db.lock().await;
     if gen.load(Ordering::SeqCst) != ticket {
         return None;
@@ -251,6 +276,70 @@ async fn take_state_search_conn(
     state: &AppState,
 ) -> Option<tokio::sync::MutexGuard<'_, magpie_core::rusqlite::Connection>> {
     take_search_conn(&state.search_db, &state.search_interrupt, &state.search_gen).await
+}
+
+/// [`search_ticket`] from the app state.
+fn state_search_ticket(state: &AppState) -> u64 {
+    search_ticket(&state.search_interrupt, &state.search_gen)
+}
+
+/// [`take_search_conn_at`] from the app state.
+async fn take_state_search_conn_at(
+    state: &AppState,
+    ticket: u64,
+) -> Option<tokio::sync::MutexGuard<'_, magpie_core::rusqlite::Connection>> {
+    take_search_conn_at(&state.search_db, &state.search_gen, ticket).await
+}
+
+/// A search's query vectors, and the time each took.
+#[derive(Default)]
+struct QueryVectors {
+    text: Option<Vec<f32>>,
+    image: Option<Vec<f32>>,
+    text_ms: u128,
+    image_ms: u128,
+}
+
+/// The query vectors for `words`: the text model's, and the image model's
+/// when `image` is set. Blocking: a model an embed pass holds answers
+/// between its runs, within `threads::QUERY_WAIT`; past that, or with no
+/// model loaded, that vector is None and the search ranks by keywords. Every
+/// search gets its vectors here. Once `wanted` is false (a newer keystroke
+/// replaced the search) no more vectors are asked for or waited on.
+fn query_vectors(
+    embedder: &StdMutex<Option<Embedder>>,
+    siglip: &StdMutex<Option<Siglip>>,
+    words: &str,
+    image: bool,
+    wanted: &dyn Fn() -> bool,
+) -> QueryVectors {
+    use magpie_core::threads::{query_vector, Model};
+    if words.trim().is_empty() || !wanted() {
+        return QueryVectors::default();
+    }
+    let t0 = std::time::Instant::now();
+    let text = query_vector(embedder, Model::Text, words, wanted, |e, q| e.embed_query(q));
+    let t1 = std::time::Instant::now();
+    let image = (image && wanted())
+        .then(|| query_vector(siglip, Model::Image, words, wanted, |s, q| s.embed_query(q)))
+        .flatten();
+    QueryVectors { text, image, text_ms: (t1 - t0).as_millis(), image_ms: t1.elapsed().as_millis() }
+}
+
+/// [`query_vectors`] off the async runtime, for the search holding `ticket`
+/// (see [`search_ticket`]): wanted while no newer search has a ticket.
+async fn query_vectors_async(
+    state: &AppState,
+    words: &str,
+    image: bool,
+    ticket: u64,
+) -> Result<QueryVectors, String> {
+    let (embedder, siglip, words) = (state.embedder.clone(), state.siglip.clone(), words.to_owned());
+    let gen = state.search_gen.clone();
+    let wanted = move || gen.load(Ordering::SeqCst) == ticket;
+    tokio::task::spawn_blocking(move || query_vectors(&embedder, &siglip, &words, image, &wanted))
+        .await
+        .map_err(err_str)
 }
 
 // ---------- commands ----------
@@ -570,6 +659,34 @@ mod search_cancel_tests {
 
         assert!(older.await.unwrap(), "the overtaken ticket must bail");
         assert!(newer.await.unwrap(), "the newest ticket must get the connection");
+    }
+
+    /// Typing while an embed pass holds the model: each keystroke waits a
+    /// different time for its query vector, so an older one can reach the
+    /// connection after a newer one. Its place in line is the moment it
+    /// started: it must bail, not interrupt the newer search.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_search_that_waited_longer_keeps_its_place_in_line() {
+        use super::{search_ticket, take_search_conn_at};
+        let db = Arc::new(AsyncMutex::new(db::open_in_memory().expect("db")));
+        let interrupt = Arc::new(db.try_lock().unwrap().get_interrupt_handle());
+        let gen = Arc::new(AtomicU64::new(0));
+
+        let older = search_ticket(&interrupt, &gen);
+        let newer = search_ticket(&interrupt, &gen);
+        // the newer keystroke got its vector first and is running
+        let (db2, gen2) = (db.clone(), gen.clone());
+        let running = tokio::spawn(async move {
+            let conn = take_search_conn_at(&db2, &gen2, newer).await.expect("newest runs");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            conn.query_row("SELECT 7", [], |r| r.get::<_, i64>(0))
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        // the older one's vector came later: it neither waits nor interrupts
+        let started = std::time::Instant::now();
+        assert!(take_search_conn_at(&db, &gen, older).await.is_none(), "the older search bails");
+        assert!(started.elapsed() < std::time::Duration::from_millis(50), "without queueing for the lock");
+        assert_eq!(running.await.unwrap().expect("the newer search was not interrupted"), 7);
     }
 
     /// The mechanism take_search_conn leans on: an interrupt raised from
@@ -1183,7 +1300,7 @@ pub fn run() {
                 db: AsyncMutex::new(conn),
                 search_db: AsyncMutex::new(search_conn),
                 search_interrupt,
-                search_gen: AtomicU64::new(0),
+                search_gen: Arc::new(AtomicU64::new(0)),
                 store: store.clone(),
                 dirs: Default::default(),
                 embedder: Arc::new(StdMutex::new(None)),

@@ -9,6 +9,10 @@
 //! Four threads keep over half the throughput for under a fifth of the CPU
 //! and leave the machine responsive; "every core" stays one click away for
 //! a first index of a big folder.
+//!
+//! Also who gets a model when: the stop flags a reload uses, `want` for a
+//! pass waiting for a model, and [`query_vector`], which gets a search its
+//! query vector from the pass holding the model.
 
 use crate::db;
 use rusqlite::Connection;
@@ -128,6 +132,135 @@ pub fn waited_for(model: Model) -> bool {
 pub fn take_yielded(model: Model) -> bool {
     YIELDED[model as usize].swap(false, Ordering::SeqCst)
 }
+
+// ---------- query vectors while a pass holds the model ----------
+//
+// A search needs one query vector (a few ms), but an embed pass holds the
+// model for its whole run: hours on a first index of a big folder. Taking
+// the model away (`want`) would end the pass and throw away the file it was
+// on, at every keystroke. Instead the search leaves its text here and the
+// pass answers it between two runs of the model: in `Embedder::embed_passages`
+// every few passages, and in `Siglip::embed_dynamic` before every image.
+
+/// How long a search waits for a query vector from a model a pass holds
+/// before it ranks by keywords alone. A pass answers within one model run
+/// (four passages, or one image): measured on 4 threads during a first
+/// index, 147 searches waited a median 239 ms, at most 549 ms.
+pub const QUERY_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+enum Asked {
+    /// On the desk, not yet picked up.
+    Waiting,
+    /// A pass is computing it.
+    Taken,
+    Done(Option<Vec<f32>>),
+    /// The search stopped waiting; a pass skips it.
+    Gone,
+}
+
+struct Ask {
+    text: String,
+    state: std::sync::Mutex<Asked>,
+    ready: std::sync::Condvar,
+}
+
+/// Searches waiting for a query vector, per model.
+static DESK: [std::sync::Mutex<Vec<std::sync::Arc<Ask>>>; 2] =
+    [const { std::sync::Mutex::new(Vec::new()) }; 2];
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Answer the searches waiting for `model`'s query vector. Called by long
+/// runs on the model between two model runs, with the model in hand.
+pub fn answer_queries(model: Model, mut embed: impl FnMut(&str) -> anyhow::Result<Vec<f32>>) {
+    let asks = {
+        let mut desk = lock(&DESK[model as usize]);
+        if desk.is_empty() {
+            return;
+        }
+        std::mem::take(&mut *desk)
+    };
+    for ask in asks {
+        {
+            let mut state = lock(&ask.state);
+            if !matches!(*state, Asked::Waiting) {
+                continue;
+            }
+            *state = Asked::Taken;
+        }
+        let v = embed(&ask.text).ok();
+        *lock(&ask.state) = Asked::Done(v);
+        ask.ready.notify_all();
+    }
+}
+
+/// A query vector from the model in `slot`: at once when the model is free,
+/// otherwise from the pass holding it (see [`answer_queries`]), or from the
+/// model itself if the pass lets it go meanwhile. None when no model is
+/// loaded, the model fails, nothing answers within [`QUERY_WAIT`], or
+/// `wanted` turns false while it waits (a newer keystroke replaced the
+/// search: the pass then does not spend a model run on it).
+pub fn query_vector<E>(
+    slot: &std::sync::Mutex<Option<E>>,
+    model: Model,
+    text: &str,
+    wanted: impl Fn() -> bool,
+    embed: impl Fn(&mut E, &str) -> anyhow::Result<Vec<f32>>,
+) -> Option<Vec<f32>> {
+    query_vector_within(slot, model, text, QUERY_WAIT, wanted, embed)
+}
+
+fn query_vector_within<E>(
+    slot: &std::sync::Mutex<Option<E>>,
+    model: Model,
+    text: &str,
+    wait: std::time::Duration,
+    wanted: impl Fn() -> bool,
+    embed: impl Fn(&mut E, &str) -> anyhow::Result<Vec<f32>>,
+) -> Option<Vec<f32>> {
+    // a poisoned slot is a model that panicked: no vector, like a busy one
+    if let Ok(mut held) = slot.try_lock() {
+        return held.as_mut().and_then(|e| embed(e, text).ok());
+    }
+    let ask = std::sync::Arc::new(Ask {
+        text: text.to_owned(),
+        state: std::sync::Mutex::new(Asked::Waiting),
+        ready: std::sync::Condvar::new(),
+    });
+    lock(&DESK[model as usize]).push(ask.clone());
+    let deadline = std::time::Instant::now() + wait;
+    let mut state = lock(&ask.state);
+    loop {
+        match &mut *state {
+            Asked::Done(v) => return v.take(),
+            Asked::Waiting => {
+                // the pass may have ended and let the model go
+                if let Ok(mut held) = slot.try_lock() {
+                    *state = Asked::Gone;
+                    drop(state);
+                    lock(&DESK[model as usize]).retain(|a| !std::sync::Arc::ptr_eq(a, &ask));
+                    return held.as_mut().and_then(|e| embed(e, text).ok());
+                }
+            }
+            Asked::Taken | Asked::Gone => {}
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline || !wanted() {
+            if matches!(*state, Asked::Waiting) {
+                *state = Asked::Gone;
+                drop(state);
+                lock(&DESK[model as usize]).retain(|a| !std::sync::Arc::ptr_eq(a, &ask));
+            }
+            return None;
+        }
+        // short slices: a model let go is noticed without an answer to wake us
+        let slice = (deadline - now).min(std::time::Duration::from_millis(20));
+        state = ask.ready.wait_timeout(state, slice).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
 /// Applied when nothing is stored.
 pub const DEFAULT: usize = 4;
 
@@ -246,6 +379,134 @@ mod tests {
         assert!(waited_for(Model::Image));
         drop(b);
         assert!(!waited_for(Model::Image));
+    }
+
+    /// Every case in one test: the desk is process-global.
+    #[test]
+    fn a_search_gets_its_query_vector_while_a_pass_holds_the_model() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+        // the "model": a counter of query runs; the vector is the text length
+        let slot: Arc<Mutex<Option<Arc<AtomicUsize>>>> = Arc::new(Mutex::new(Some(Arc::new(AtomicUsize::new(0)))));
+        let runs = slot.lock().unwrap().as_ref().unwrap().clone();
+        let embed = |c: &mut Arc<AtomicUsize>, t: &str| {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![t.len() as f32])
+        };
+        let long = Duration::from_secs(5);
+        let yes = || true;
+
+        // a free model answers at once, with no pass involved
+        assert_eq!(query_vector_within(&slot, Model::Text, "abc", long, yes, embed), Some(vec![3.0]));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        // a pass holds the model and answers between its runs
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let pass = {
+            let slot = slot.clone();
+            std::thread::spawn(move || {
+                let mut g = slot.lock().unwrap();
+                held_tx.send(()).unwrap();
+                while stop_rx.try_recv().is_err() {
+                    let m = g.as_mut().unwrap();
+                    answer_queries(Model::Text, |t| embed(m, t));
+                    std::thread::sleep(Duration::from_millis(30)); // a "model run"
+                }
+            })
+        };
+        held_rx.recv().unwrap();
+        let t = Instant::now();
+        assert_eq!(query_vector_within(&slot, Model::Text, "hello", long, yes, embed), Some(vec![5.0]));
+        assert!(t.elapsed() < Duration::from_secs(1), "answered between runs: {:?}", t.elapsed());
+        // the other model's desk is separate: nothing answers it
+        let t = Instant::now();
+        let other: Mutex<Option<Arc<AtomicUsize>>> = Mutex::new(None);
+        let _hold_other = other.lock().unwrap();
+        assert_eq!(query_vector_within(&other, Model::Image, "x", Duration::from_millis(100), yes, embed), None);
+        assert!(t.elapsed() >= Duration::from_millis(100), "it waited its time out");
+        drop(_hold_other);
+        stop_tx.send(()).unwrap();
+        pass.join().unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+        // a holder that never answers: no vector after the wait, and the
+        // ask is withdrawn, so a pass that comes later does not compute it
+        let g = slot.lock().unwrap();
+        let t = Instant::now();
+        let waiter = {
+            let slot = slot.clone();
+            std::thread::spawn(move || query_vector_within(&slot, Model::Text, "late", Duration::from_millis(150), yes, embed))
+        };
+        assert_eq!(waiter.join().unwrap(), None);
+        assert!(t.elapsed() >= Duration::from_millis(150));
+        let mut g = g;
+        let m = g.as_mut().unwrap();
+        answer_queries(Model::Text, |t| embed(m, t));
+        drop(g);
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "a withdrawn ask is not computed");
+        assert!(lock(&DESK[Model::Text as usize]).is_empty());
+        // the race where a pass took the desk just before the search gave up:
+        // the ask is in the pass's hands but marked gone, and is skipped
+        let gone = std::sync::Arc::new(Ask {
+            text: "gone".into(),
+            state: Mutex::new(Asked::Gone),
+            ready: std::sync::Condvar::new(),
+        });
+        lock(&DESK[Model::Text as usize]).push(gone.clone());
+        let mut g = slot.lock().unwrap();
+        let m = g.as_mut().unwrap();
+        answer_queries(Model::Text, |t| embed(m, t));
+        drop(g);
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "an ask marked gone is not computed");
+        assert!(matches!(*lock(&gone.state), Asked::Gone));
+
+        // a newer keystroke replaces the search while it waits: it stops
+        // waiting at once and withdraws, so the pass does not compute it
+        let g = slot.lock().unwrap();
+        let replaced = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let t = Instant::now();
+        let waiter = {
+            let (slot, replaced) = (slot.clone(), replaced.clone());
+            std::thread::spawn(move || {
+                query_vector_within(&slot, Model::Text, "stale", long, || !replaced.load(Ordering::SeqCst), embed)
+            })
+        };
+        std::thread::sleep(Duration::from_millis(60));
+        replaced.store(true, Ordering::SeqCst);
+        assert_eq!(waiter.join().unwrap(), None);
+        assert!(t.elapsed() < Duration::from_secs(1), "not the whole wait: {:?}", t.elapsed());
+        assert!(lock(&DESK[Model::Text as usize]).is_empty(), "the ask left the desk");
+        let mut g = g;
+        let m = g.as_mut().unwrap();
+        answer_queries(Model::Text, |t| embed(m, t));
+        drop(g);
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "a replaced search is not computed");
+
+        // a holder that lets go without answering: the search takes the model
+        let g = slot.lock().unwrap();
+        let waiter = {
+            let slot = slot.clone();
+            std::thread::spawn(move || query_vector_within(&slot, Model::Text, "freed", long, yes, embed))
+        };
+        std::thread::sleep(Duration::from_millis(60));
+        let t = Instant::now();
+        drop(g);
+        assert_eq!(waiter.join().unwrap(), Some(vec![5.0]));
+        assert!(t.elapsed() < Duration::from_secs(1));
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+        assert!(lock(&DESK[Model::Text as usize]).is_empty(), "the ask left the desk");
+
+        // no model loaded: no vector, no wait
+        let empty: Mutex<Option<Arc<AtomicUsize>>> = Mutex::new(None);
+        let t = Instant::now();
+        assert_eq!(query_vector_within(&empty, Model::Text, "x", long, yes, embed), None);
+        assert!(t.elapsed() < Duration::from_millis(100));
+
+        // a model that fails: no vector
+        let failing = |_: &mut Arc<AtomicUsize>, _: &str| -> anyhow::Result<Vec<f32>> { anyhow::bail!("model failed") };
+        assert_eq!(query_vector_within(&slot, Model::Text, "x", long, yes, failing), None);
     }
 
     #[test]

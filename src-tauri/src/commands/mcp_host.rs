@@ -21,28 +21,11 @@ pub(crate) fn clip_for_mcp(mut c: clips::ClipHit) -> serde_json::Value {
 }
 
 impl TauriBackend {
-    /// Query vectors the way the palette gets them: `try_lock`, so a bulk
-    /// embed pass owning a model degrades the call to keyword-only instead
-    /// of stalling it.
+    /// Query vectors the way the palette gets them ([`crate::query_vectors`]).
     fn vectors(state: &AppState, words: &str, want_image: bool) -> (Option<Vec<f32>>, Option<Vec<f32>>) {
-        if words.trim().is_empty() {
-            return (None, None);
-        }
-        let text = state
-            .embedder
-            .try_lock()
-            .ok()
-            .and_then(|mut g| g.as_mut().and_then(|e| e.embed_query(words).ok()));
-        let image = if want_image {
-            state
-                .siglip
-                .try_lock()
-                .ok()
-                .and_then(|mut g| g.as_mut().and_then(|s| s.embed_query(words).ok()))
-        } else {
-            None
-        };
-        (text, image)
+        // no keystrokes replace an MCP call: it always wants its vectors
+        let v = crate::query_vectors(&state.embedder, &state.siglip, words, want_image, &|| true);
+        (v.text, v.image)
     }
 }
 

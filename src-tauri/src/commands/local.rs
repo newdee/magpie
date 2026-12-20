@@ -31,35 +31,11 @@ pub(crate) async fn search_local(
     // near "invoice" in vector space, and search_files strips the same
     // tokens again for the keyword side
     let (_, text) = magpie_core::filters::parse(&query);
-    let (qvec, image_qvec, text_ms, image_ms) = if text.trim().is_empty() {
-        (None, None, 0, 0)
-    } else {
-        let emb = state.embedder.clone();
-        let sig = state.siglip.clone();
-        let q = text.clone();
-        // try_lock: while a bulk embed pass holds a model, degrade that vector
-        // list instead of stalling every keystroke behind the lock
-        tokio::task::spawn_blocking(move || -> Result<_> {
-            let t0 = std::time::Instant::now();
-            let text = emb
-                .try_lock()
-                .ok()
-                .and_then(|mut g| g.as_mut().map(|e| e.embed_query(&q)))
-                .transpose()?;
-            let t1 = std::time::Instant::now();
-            let image = sig
-                .try_lock()
-                .ok()
-                .and_then(|mut g| g.as_mut().map(|s| s.embed_query(&q)))
-                .transpose()?;
-            Ok((text, image, (t1 - t0).as_millis(), t1.elapsed().as_millis()))
-        })
-        .await
-        .map_err(err_str)?
-        .map_err(err_str)?
-    };
+    let ticket = state_search_ticket(&state);
+    let QueryVectors { text: qvec, image: image_qvec, text_ms, image_ms } =
+        query_vectors_async(&state, &text, true, ticket).await?;
     let embedded_at = std::time::Instant::now();
-    let Some(conn) = take_state_search_conn(&state).await else {
+    let Some(conn) = take_state_search_conn_at(&state, ticket).await else {
         return Ok(Vec::new()); // superseded; the frontend drops stale answers
     };
     let ranked_at = std::time::Instant::now();
@@ -70,8 +46,12 @@ pub(crate) async fn search_local(
     // from a machine we cannot test on shows it (queries themselves are not)
     let total = started.elapsed().as_millis();
     if total > 150 {
+        // "no vector": the model was not loaded, failed, or did not answer
+        let said = |v: bool| if v { "" } else { ", no vector" };
         log::info!(
-            "slow file search: {total} ms (text model {text_ms} ms, image model {image_ms} ms, waiting {} ms, ranking {} ms)",
+            "slow file search: {total} ms (text model {text_ms} ms{}, image model {image_ms} ms{}, waiting {} ms, ranking {} ms)",
+            said(qvec.is_some()),
+            said(image_qvec.is_some()),
             (ranked_at - embedded_at).as_millis(),
             ranked_at.elapsed().as_millis()
         );

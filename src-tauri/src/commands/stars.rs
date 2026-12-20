@@ -11,24 +11,9 @@ pub(crate) async fn search_stars(
 ) -> Result<Vec<SearchResult>, String> {
     let sort = sort.unwrap_or(search::RepoSort::Relevance);
     let limit = limit.unwrap_or(30).min(100);
-    let qvec = if query.trim().is_empty() {
-        None
-    } else {
-        let emb = state.embedder.clone();
-        let q = query.clone();
-        // try_lock: while a bulk embed pass holds the model, degrade to
-        // keyword-only instead of stalling every keystroke behind the lock
-        tokio::task::spawn_blocking(move || {
-            emb.try_lock()
-                .ok()
-                .and_then(|mut guard| guard.as_mut().map(|e| e.embed_query(&q)))
-        })
-        .await
-        .map_err(err_str)?
-        .transpose()
-        .map_err(err_str)?
-    };
-    let Some(conn) = take_state_search_conn(&state).await else {
+    let ticket = state_search_ticket(&state);
+    let qvec = query_vectors_async(&state, &query, false, ticket).await?.text;
+    let Some(conn) = take_state_search_conn_at(&state, ticket).await else {
         return Ok(Vec::new()); // superseded; the frontend drops stale answers
     };
     let store = state.store.lock().unwrap();

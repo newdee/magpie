@@ -129,9 +129,17 @@ impl Embedder {
         Ok(Self { model })
     }
 
+    /// Run by [`PASSAGE_BATCH`] passages, the batches the model would cut
+    /// anyway, so a search waiting for a query vector gets it between two
+    /// of them instead of after the whole call (see
+    /// [`crate::threads::answer_queries`]).
     pub fn embed_passages(&mut self, docs: &[String]) -> Result<Vec<Vec<f32>>> {
-        let prefixed: Vec<String> = docs.iter().map(|d| format!("passage: {d}")).collect();
-        let mut vecs = self.model.embed(&prefixed, Some(PASSAGE_BATCH))?;
+        let mut vecs = Vec::with_capacity(docs.len());
+        for batch in docs.chunks(PASSAGE_BATCH) {
+            crate::threads::answer_queries(crate::threads::Model::Text, |q| self.embed_query(q));
+            let prefixed: Vec<String> = batch.iter().map(|d| format!("passage: {d}")).collect();
+            vecs.extend(self.model.embed(&prefixed, Some(PASSAGE_BATCH))?);
+        }
         for v in &mut vecs {
             normalize(v);
         }
