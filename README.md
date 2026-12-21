@@ -421,4 +421,4 @@ Thanks to everyone who reported a bug or suggested a feature in [GitHub Issues](
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)

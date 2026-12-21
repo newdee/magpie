@@ -421,4 +421,4 @@ Linux 上先运行一次 `scripts/fetch-onnxruntime.sh`，把微软的 ONNX Runt
 
 ## 协议
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
